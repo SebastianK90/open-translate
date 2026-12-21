@@ -77,7 +77,13 @@ const fs=require('node:fs'),http=require('node:http'),assert=require('node:asser
   assert.deepEqual([azureSaved.document_provider,azureSaved.azure_region],['azure','westeurope']);
   await page.locator('#app-menu-toggle').click();await page.locator('#settings-open').click();
   for(const id of ['provider','write-provider','document-provider'])await page.locator('#'+id).selectOption('api');
+  // The shortcut field records combinations and refuses ones that would break typing.
+  const shortcut=page.locator('#shortcut');assert.equal(await shortcut.inputValue(),'');
+  for(const [keys,value] of [['Control+d',''],['d',''],['Control+Alt+o','Ctrl+Alt+O'],['Shift+F5','Ctrl+Alt+O'],['Alt+Shift+Digit7','Alt+Shift+7'],['Control+F9','Ctrl+F9'],['Meta+Space','Super+Space'],['Control+Alt+d','Ctrl+Alt+D']]){await shortcut.press(keys);assert.equal(await shortcut.inputValue(),value,keys);}
+  await page.screenshot({path:process.env.UI_SHORTCUT_SHOT||'/tmp/shortcut.png'});
   await page.locator('#settings-form .primary-button').click();await page.locator('#settings-dialog').waitFor({state:'hidden'});await page.locator('#toast').evaluate(el=>el.hidden=true);
+  assert.equal(await page.evaluate(()=>window.testCalls.filter(x=>x.name==='save_settings').at(-1).args.config.shortcut),'Ctrl+Alt+D');
+  await page.locator('#app-menu-toggle').click();await page.locator('#settings-open').click();assert.equal(await shortcut.inputValue(),'Ctrl+Alt+D');await page.locator('#shortcut-clear').click();assert.equal(await shortcut.inputValue(),'');await page.locator('[data-close="settings-dialog"]').click();
   await page.locator('#source-text').fill('Hello');
   assert.equal(await page.evaluate(()=>window.testCalls.filter(x=>x.name==='translate').length),0);
   await page.keyboard.press('Control+Enter');await page.waitForTimeout(200);

@@ -41,10 +41,17 @@ Quick Assist shortcuts:
 
 | Desktop | Shortcut and behavior |
 | --- | --- |
-| Windows / Linux X11 | Select text, hold Ctrl and press C twice. Uses clipboard text. |
-| KDE Plasma / Wayland | Select text and press the shortcut approved by the desktop portal, suggested **Ctrl+Alt+D**. Reads the PRIMARY selection; missing selection produces a message. |
+| Windows / Linux X11 (such as Cinnamon on Linux Mint) | Select text, hold Ctrl and press C twice. Uses clipboard text. |
+| All of these, and GNOME 48+ and KDE Plasma under Wayland | Select text and press the shortcut from Settings (**Shortcut for selected text**). Linux starts with **Ctrl+Alt+O**, Windows without one. |
 
-Wayland behavior depends on the compositor, portal and source application's selection support. On Windows and KDE Plasma, left-clicking the tray icon opens the main window; double-clicking also works. Right-click for the tray menu. Closing the main window hides it in the tray; use the tray's Quit action to exit.
+Click the field in Settings and press the combination: Super with any key, Ctrl or Alt with a function key, or two modifiers with a letter, digit or Space. It applies as soon as you save. The status line at the bottom of the main window shows the active shortcut, or why it is not available.
+
+- **GNOME and KDE under Wayland** ask you once to allow the shortcut, and again when you change it. They only accept apps with a menu entry, so the app creates `~/.local/share/applications/dev.local.open-translate.desktop` and keeps it pointed at the AppImage. An entry you wrote yourself is left alone.
+- **Other Wayland desktops**, such as Cinnamon's optional Wayland session, may offer apps no global shortcuts. The app says so; sign in to the X11 session there.
+- **Linux** reads the selection itself (PRIMARY); a missing selection produces a message. **Windows** has no such buffer: the app lets the program in front copy the selection, which replaces the clipboard contents.
+- On Windows, Ctrl+Alt is the same as AltGr. With a German keyboard, avoid combinations that type a character, such as Ctrl+Alt+E (€) or Ctrl+Alt+Q (@).
+
+Wayland behavior depends on the compositor, portal and source application's selection support. On Windows and KDE Plasma, left-clicking the tray icon opens the main window; double-clicking also works. Right-click for the tray menu. Closing the main window hides it in the tray; use Quit in the tray or in the app menu to exit. GNOME shows no tray icons without an extension: there the main window opens at the start, and closing it minimizes it.
 
 Resize Quick Assist using any edge or corner, including the grip at the bottom right. Its title bar shows the selected placement policy: pointer, centered, or remembered position. The language menu opens above or below according to available screen space, keeping its search field next to Quick Assist.
 

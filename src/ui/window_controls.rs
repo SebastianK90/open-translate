@@ -1,10 +1,12 @@
 use serde::Deserialize;
+use tauri::Manager;
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WindowAction {
     Minimize,
     Maximize,
     Close,
+    Quit,
     Drag,
 }
 #[tauri::command]
@@ -25,6 +27,10 @@ pub fn main_window_action(
             }
         }
         WindowAction::Close => window.close(),
+        WindowAction::Quit => {
+            window.app_handle().exit(0);
+            Ok(())
+        }
         WindowAction::Drag => window.start_dragging(),
     };
     result.map_err(|e| e.to_string())

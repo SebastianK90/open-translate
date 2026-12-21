@@ -39,7 +39,7 @@ node scripts/setup-pdfium.cjs
 cargo run --locked
 ```
 
-KDE/Wayland screenshot and shortcut integration additionally require a functioning desktop portal and its KDE backend. Under X11 the client uses `xdotool` for selection replacement; install it if that feature is needed. The credential store requires a running Secret Service implementation. Media decoding depends on installed GStreamer plugins.
+Screenshot and shortcut integration under Wayland additionally require a functioning desktop portal and the backend of the desktop (KDE or GNOME). Under X11 the client uses `xdotool` for selection replacement; install it if that feature is needed. The credential store requires a running Secret Service implementation. Media decoding depends on installed GStreamer plugins.
 
 For Quick Assist position restoration and pointer placement on KDE Wayland, install XWayland (`xorg-xwayland` on Arch/CachyOS, `xwayland` on Ubuntu). When available, it is selected for the app's windows before GTK initializes. Keep `WAYLAND_DISPLAY` set so desktop portals and PRIMARY selection continue to use the Wayland session. An explicit `GDK_BACKEND` overrides this automatic selection.
 
@@ -62,7 +62,6 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --workspace --no-default-features --bins --lib
 cargo test --locked document::pdf::tests -- --ignored --skip replay_private --skip inspect_private --test-threads=1
 node scripts/check-i18n.mjs
-node scripts/desktop-entry-check.cjs
 ```
 
 The workspace test command selects the actual Tokio-based TTS configuration. Optional vendor runtimes, proxy features and vendor documentation examples are outside that check. PDF tests need the embedded engine and system replacement fonts. Ignored private inspection/replay helpers require explicitly supplied local paths and never call a network provider; they are intentionally skipped in CI.

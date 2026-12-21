@@ -1,9 +1,22 @@
-use std::time::{Duration, Instant};
+use std::{
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
+use tauri::Emitter;
+use tokio::sync::watch;
 
 #[cfg(target_os = "linux")]
+mod desktop_entry;
+#[cfg(target_os = "linux")]
 mod linux;
+mod shortcut;
 #[cfg(target_os = "windows")]
 mod windows;
+pub use shortcut::Shortcut;
+
+/// The configurable shortcut; the platform code follows changes without a restart.
+static SHORTCUT: OnceLock<watch::Sender<Option<Shortcut>>> = OnceLock::new();
+const IN_USE: &str = "Shortcut unavailable: Another program already uses this key combination.";
 
 /// Linux: one trigger per pair of distinct C presses; auto-repeat never counts.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -96,11 +109,28 @@ impl DoubleClipboard {
     }
 }
 
-pub fn start(app: tauri::AppHandle, ms: u64) {
+pub fn start(app: tauri::AppHandle, ms: u64, shortcut: &str) {
+    let (sender, shortcut) = watch::channel(Shortcut::parse(shortcut));
+    let _ = SHORTCUT.set(sender);
     #[cfg(target_os = "windows")]
-    windows::start(app, ms);
+    windows::start(app, ms, shortcut);
     #[cfg(target_os = "linux")]
-    linux::start(app, ms);
+    linux::start(app, ms, shortcut);
+}
+/// Applies a changed setting; an unchanged one keeps its registration.
+pub fn set(shortcut: &str) {
+    let next = Shortcut::parse(shortcut);
+    if let Some(sender) = SHORTCUT.get() {
+        sender.send_if_modified(|current| {
+            let changed = *current != next;
+            *current = next;
+            changed
+        });
+    }
+}
+fn failed(app: &tauri::AppHandle, message: &str) {
+    crate::ui::set_hotkey_status(app, message);
+    let _ = app.emit("notice", message);
 }
 
 #[cfg(test)]

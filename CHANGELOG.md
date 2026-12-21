@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.1.53 — 2026-12-21
+
+- New setting **Shortcut for selected text**: click the field and press a key combination. It applies without a restart on Windows, KDE Plasma, GNOME 48+ and X11 desktops such as Cinnamon. Linux starts with Ctrl+Alt+O (KDE before: Ctrl+Alt+D, which GNOME uses for the desktop); Windows starts without one, Ctrl+C+C stays.
+- Fixed: under Wayland the shortcut failed with "An app id is required" since the app was renamed. The app now creates the menu entry the desktop portal asks for by itself; `scripts/install-desktop-entry.cjs` is gone.
+- If another program already has the combination, or the desktop offers no shortcuts to apps, the app says so.
+- GNOME without a tray extension: the main window opens at the start and is minimized instead of hidden when closed. The app menu has a Quit entry.
+- Messages are readable while the settings are open; the dialog covered them before.
+- Updated zip to 9.10.0.
+
 ## 0.1.52 — 2026-12-21
 
 - The app is now called **Open Translate** (before: DeepL Client) and lives in a new repository. On the first start it copies settings, history and API keys of DeepL Client; the old files and keys stay in place.

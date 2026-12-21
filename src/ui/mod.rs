@@ -293,6 +293,7 @@ fn save_settings(
         }
     }
     update_tray(&app, config.provider);
+    crate::hotkey::set(&config.shortcut);
     let _ = app.emit("settings-changed", &config);
     Ok(())
 }
@@ -670,9 +671,8 @@ pub fn set_hotkey_status(app: &tauri::AppHandle, message: &str) {
 pub fn quick_from_clipboard(app: tauri::AppHandle) {
     quick_from_reader(app, crate::clipboard::read_text, true);
 }
-#[cfg(target_os = "linux")]
 pub fn quick_from_selection(app: tauri::AppHandle) {
-    quick_from_reader(app, crate::clipboard::read_primary, false);
+    quick_from_reader(app, crate::clipboard::read_selection, false);
 }
 fn quick_from_reader(app: tauri::AppHandle, read: fn() -> anyhow::Result<String>, retry: bool) {
     let revision = {
@@ -1090,6 +1090,7 @@ pub fn run() -> Result<()> {
     let start_in_tray = config.start_in_tray;
     let loaded_history = history::load_startup(&storage);
     let hotkey_ms = config.hotkey_ms;
+    let shortcut = config.shortcut.clone();
     let mode = config.provider;
     let state = AppState {
         web: WebProvider::new(config.instance_id)?,
@@ -1249,12 +1250,14 @@ pub fn run() -> Result<()> {
             if let Some(quick) = app.get_webview_window("quick") {
                 linux_backend::install_quick_placement(app.handle(), &quick)?;
             }
-            crate::hotkey::start(app.handle().clone(), hotkey_ms);
+            crate::hotkey::start(app.handle().clone(), hotkey_ms, &shortcut);
             // The main window is created hidden to avoid flashing before the
             // saved startup preference and tray initialization are applied.
             if !start_in_tray {
                 show_main(app.handle());
             }
+            #[cfg(target_os = "linux")]
+            linux_backend::watch_tray(app.handle(), start_in_tray);
             #[cfg(all(target_os = "linux", debug_assertions))]
             test_fixture::open_quick(app.handle());
             Ok(())
@@ -1289,6 +1292,11 @@ pub fn run() -> Result<()> {
                 api.prevent_close();
                 if window.label() == "main" {
                     let _ = window.emit("speech-stop", ());
+                    #[cfg(target_os = "linux")]
+                    if linux_backend::no_tray() {
+                        let _ = window.minimize();
+                        return;
+                    }
                 }
                 let _ = window.hide();
             }

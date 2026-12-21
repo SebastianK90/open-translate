@@ -35,6 +35,8 @@ impl ProviderMode {
 }
 /// A fast model for new AI Studio projects; the setting takes any other model name.
 pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.5-flash-lite";
+/// Windows starts without one: Ctrl+C+C is available there.
+pub const DEFAULT_SHORTCUT: &str = if cfg!(windows) { "" } else { "Ctrl+Alt+O" };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -111,6 +113,8 @@ pub struct Config {
     pub target: String,
     pub theme: String,
     pub hotkey_ms: u64,
+    /// Global shortcut for the selected text, such as "Ctrl+Alt+D"; empty for none.
+    pub shortcut: String,
     pub history_enabled: bool,
     pub start_in_tray: bool,
     pub instance_id: uuid::Uuid,
@@ -137,6 +141,7 @@ impl Default for Config {
             target: "DE".into(),
             theme: "light".into(),
             hotkey_ms: 350,
+            shortcut: DEFAULT_SHORTCUT.into(),
             history_enabled: true,
             start_in_tray: true,
             instance_id: uuid::Uuid::new_v4(),
@@ -203,6 +208,10 @@ impl Config {
         anyhow::ensure!(
             (300..=400).contains(&self.hotkey_ms),
             "The hotkey window must be between 300 and 400 ms."
+        );
+        anyhow::ensure!(
+            self.shortcut.is_empty() || crate::hotkey::Shortcut::parse(&self.shortcut).is_some(),
+            "Invalid keyboard shortcut."
         );
         anyhow::ensure!(
             ["light", "dark", "system"].contains(&self.theme.as_str()),

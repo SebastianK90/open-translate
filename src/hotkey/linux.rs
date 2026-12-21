@@ -1,75 +1,234 @@
-use super::DoubleCopy;
+use super::{DoubleCopy, IN_USE, Shortcut, failed};
+use ashpd::desktop::{
+    Session,
+    global_shortcuts::{GlobalShortcuts, NewShortcut},
+};
+use futures_util::StreamExt;
+use std::{sync::Arc, time::Duration};
 use tauri::AppHandle;
+use tokio::sync::watch;
+use x11rb::{
+    connection::Connection,
+    errors::ReplyError,
+    protocol::{
+        Event,
+        xinput::{self, ConnectionExt as _},
+        xproto::{ConnectionExt as _, GrabMode, ModMask},
+    },
+    rust_connection::RustConnection,
+};
 
-pub fn start(app: AppHandle, ms: u64) {
+const NO_KEY: &str = "Shortcut unavailable: The desktop assigned no key, usually because another program has it. Choose another key combination, or assign one in the desktop's shortcut settings.";
+
+type Setting = watch::Receiver<Option<Shortcut>>;
+
+pub fn start(app: AppHandle, ms: u64, shortcut: Setting) {
     if std::env::var_os("WAYLAND_DISPLAY").is_some() {
         tauri::async_runtime::spawn(async move {
-            if let Err(e) = portal(app.clone()).await {
-                crate::ui::set_hotkey_status(
-                    &app,
-                    &format!(
-                        "Wayland portal unavailable: {e}. Paste the clipboard into the window."
-                    ),
-                );
+            if let Err(e) = portal(&app, shortcut).await {
+                failed(&app, &format!("Shortcut unavailable: {e}"));
             }
         });
     } else {
         std::thread::spawn(move || {
-            if let Err(e) = x11(&app, ms) {
+            if let Err(e) = x11(&app, ms, shortcut) {
                 crate::ui::set_hotkey_status(&app, &format!("X11 shortcut unavailable: {e}"));
             }
         });
     }
 }
 
-async fn portal(app: AppHandle) -> anyhow::Result<()> {
-    use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
-    use futures_util::StreamExt;
-    // Register on ashpd's shared D-Bus connection before its first portal call.
-    // Directly launched host binaries/AppImages otherwise have no portal app ID.
-    let app_id = app.config().identifier.as_str().try_into()?;
-    if let Err(error) = ashpd::register_host_app(app_id).await {
+/// Portals identify an app by its desktop entry. Register on ashpd's shared D-Bus
+/// connection before its first portal call: directly launched AppImages have no app ID.
+async fn register(app: &AppHandle) -> anyhow::Result<()> {
+    let id = app.config().identifier.as_str();
+    let created = super::desktop_entry::install(id).unwrap_or_else(|error| {
+        eprintln!("Desktop entry could not be written: {error:#}");
+        false
+    });
+    // The portal notices a new entry with some delay.
+    for _ in 0..if created { 20 } else { 0 } {
+        if ashpd::register_host_app(id.try_into()?).await.is_ok() {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    Ok(ashpd::register_host_app(id.try_into()?).await?)
+}
+
+async fn portal(app: &AppHandle, mut setting: Setting) -> anyhow::Result<()> {
+    if let Err(error) = register(app).await {
         // Older portals may lack Registry, or a desktop launcher may already
         // have associated this connection. Still attempt the shortcut session.
         eprintln!("Portal app ID could not be registered: {error}");
     }
-    let proxy = GlobalShortcuts::new().await?;
-    let session = proxy.create_session(Default::default()).await?;
+    let proxy = GlobalShortcuts::new().await.map_err(|error| {
+        eprintln!("Portal: {error}");
+        anyhow::anyhow!("This desktop offers no global shortcuts to apps under Wayland. Sign in to an X11 session, or paste the clipboard into the window.")
+    })?;
     let mut activated = proxy.receive_activated().await?;
-    let shortcuts = [NewShortcut::new(
-        "quick-translate",
-        crate::core::native_text::native_text(
-            &crate::ui::ui_language(&app),
-            crate::core::native_text::NativeText::TranslateSelection,
-        ),
-    )
-    .preferred_trigger("CTRL+ALT+d")];
-    proxy
-        .bind_shortcuts(&session, &shortcuts, None, Default::default())
-        .await?
-        .response()?;
-    crate::ui::set_hotkey_status(
-        &app,
-        "Wayland: Ctrl+Alt+D translates selected text (PRIMARY).",
-    );
-    while let Some(event) = activated.next().await {
-        if event.shortcut_id() == "quick-translate" {
-            crate::ui::quick_from_selection(app.clone());
+    loop {
+        let shortcut = setting.borrow_and_update().clone();
+        let mut session = None;
+        // Desktops keep an approved key per ID, so another key needs another ID.
+        let mut id = String::new();
+        match shortcut {
+            None => crate::ui::set_hotkey_status(app, "No keyboard shortcut is set."),
+            Some(shortcut) => {
+                id = format!("quick-translate-{shortcut}").to_lowercase();
+                match bind(app, &proxy, &id, &shortcut).await {
+                    Ok((bound, trigger)) => {
+                        // The session stays open without a key: one assigned in the
+                        // desktop's settings later works at once.
+                        session = Some(bound);
+                        if trigger.is_empty() {
+                            failed(app, NO_KEY);
+                        } else {
+                            crate::ui::set_hotkey_status(
+                                app,
+                                &format!("Shortcut active: {trigger}"),
+                            );
+                        }
+                    }
+                    Err(error) => failed(app, &format!("Shortcut unavailable: {error}")),
+                }
+            }
+        }
+        loop {
+            tokio::select! {
+                changed = setting.changed() => {
+                    changed?;
+                    break;
+                }
+                event = activated.next() => match event {
+                    Some(event) if event.shortcut_id() == id => {
+                        crate::ui::quick_from_selection(app.clone());
+                    }
+                    Some(_) => (),
+                    None => anyhow::bail!("The connection to the desktop portal was lost."),
+                },
+            }
+        }
+        if let Some(session) = session {
+            let _ = session.close().await;
         }
     }
-    Ok(())
 }
 
-fn x11(app: &AppHandle, ms: u64) -> anyhow::Result<()> {
-    use x11rb::{
-        connection::Connection,
-        protocol::{
-            Event,
-            xinput::{self, ConnectionExt},
-            xproto::ConnectionExt as _,
-        },
+async fn bind(
+    app: &AppHandle,
+    proxy: &GlobalShortcuts,
+    id: &str,
+    shortcut: &Shortcut,
+) -> anyhow::Result<(Session<GlobalShortcuts>, String)> {
+    use crate::core::native_text::{NativeText, native_text};
+    let session = proxy.create_session(Default::default()).await?;
+    let description = native_text(&crate::ui::ui_language(app), NativeText::TranslateSelection);
+    let trigger = shortcut.portal_trigger();
+    let request = NewShortcut::new(id, description).preferred_trigger(trigger.as_str());
+    let bound = proxy
+        .bind_shortcuts(&session, &[request], None, Default::default())
+        .await?
+        .response()?;
+    let trigger = bound
+        .shortcuts()
+        .iter()
+        .find(|bound| bound.id() == id)
+        .map(|bound| readable(bound.trigger_description()))
+        .unwrap_or_default();
+    Ok((session, trigger))
+}
+
+/// KDE reports "Ctrl+Alt+D", GNOME a sentence with "<Control><Alt>d".
+fn readable(trigger: &str) -> String {
+    let Some(start) = trigger.find('<') else {
+        return trigger.into();
     };
+    trigger[start..]
+        .replace("<Control>", "Ctrl+")
+        .replace('<', "")
+        .replace('>', "+")
+}
+
+/// All keys of the current layout that carry one of the symbols.
+fn keycodes(conn: &RustConnection, symbols: &[u32]) -> Result<Vec<u8>, ReplyError> {
+    let setup = conn.setup();
+    let mapping = conn
+        .get_keyboard_mapping(setup.min_keycode, setup.max_keycode - setup.min_keycode + 1)?
+        .reply()?;
+    Ok(mapping
+        .keysyms
+        .chunks(usize::from(mapping.keysyms_per_keycode).max(1))
+        .zip(setup.min_keycode..=setup.max_keycode)
+        .filter(|(keysyms, _)| symbols.iter().any(|symbol| keysyms.contains(symbol)))
+        .map(|(_, code)| code)
+        .collect())
+}
+
+/// Replaces this app's key grab; returns whether the combination was free. Desktops such
+/// as Cinnamon grab through XInput 2, and only grabs of the same kind notice each other.
+fn grab(conn: &RustConnection, root: u32, shortcut: Option<&Shortcut>) -> Result<bool, ReplyError> {
+    const ANY_KEY: u32 = 0;
+    let keyboard: u16 = xinput::Device::ALL_MASTER.into();
+    let release = || -> Result<(), ReplyError> {
+        let any = [xinput::ModifierMask::ANY.into()];
+        conn.xinput_xi_passive_ungrab_device(
+            root,
+            ANY_KEY,
+            keyboard,
+            xinput::GrabType::KEYCODE,
+            &any,
+        )?
+        .check()
+    };
+    release()?;
+    let Some(shortcut) = shortcut else {
+        return Ok(true);
+    };
+    let mut held = 0;
+    for (down, mask) in [
+        (shortcut.ctrl, ModMask::CONTROL),
+        (shortcut.alt, ModMask::M1),
+        (shortcut.shift, ModMask::SHIFT),
+        (shortcut.logo, ModMask::M4),
+    ] {
+        if down {
+            held |= u32::from(mask);
+        }
+    }
+    // Num Lock and Caps Lock must not make a difference.
+    let (caps, num) = (u32::from(ModMask::LOCK), u32::from(ModMask::M2));
+    let modifiers = [held, held | caps, held | num, held | caps | num];
+    let events = [u32::from(
+        xinput::XIEventMask::KEY_PRESS | xinput::XIEventMask::KEY_RELEASE,
+    )];
+    for code in keycodes(conn, &[shortcut.keysym()])? {
+        let taken = conn
+            .xinput_xi_passive_grab_device(
+                x11rb::CURRENT_TIME,
+                root,
+                x11rb::NONE,
+                code.into(),
+                keyboard,
+                xinput::GrabType::KEYCODE,
+                xinput::GrabMode22::ASYNC,
+                GrabMode::ASYNC,
+                xinput::GrabOwner::NO_OWNER,
+                &events,
+                &modifiers,
+            )?
+            .reply()?;
+        if !taken.modifiers.is_empty() {
+            release()?;
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn x11(app: &AppHandle, ms: u64, mut setting: Setting) -> anyhow::Result<()> {
     let (conn, screen) = x11rb::connect(None)?;
+    let conn = Arc::new(conn);
     conn.xinput_xi_query_version(2, 0)?.reply()?;
     let root = conn.setup().roots[screen].root;
     conn.xinput_xi_select_events(
@@ -81,32 +240,45 @@ fn x11(app: &AppHandle, ms: u64) -> anyhow::Result<()> {
     )?
     .check()?;
     conn.flush()?;
-    let setup = conn.setup();
-    let mapping = conn
-        .get_keyboard_mapping(setup.min_keycode, setup.max_keycode - setup.min_keycode + 1)?
-        .reply()?;
-    let width = mapping.keysyms_per_keycode as usize;
-    let codes_for = |sym: u32| -> Vec<u32> {
-        mapping
-            .keysyms
-            .chunks(width)
-            .enumerate()
-            .filter(|(_, syms)| syms.contains(&sym))
-            .map(|(i, _)| setup.min_keycode as u32 + i as u32)
-            .collect()
-    };
-    let c_codes = codes_for(0x0063);
-    let mut ctrl_codes = codes_for(0xffe3);
-    ctrl_codes.extend(codes_for(0xffe4));
+    let c_codes = keycodes(&conn, &[0x63])?;
+    let ctrl_codes = keycodes(&conn, &[0xffe3, 0xffe4])?;
+    tauri::async_runtime::spawn({
+        let (app, conn) = (app.clone(), conn.clone());
+        async move {
+            loop {
+                let shortcut = setting.borrow_and_update().clone();
+                let double_copy = format!("Ctrl+C+C · {ms} ms (X11)");
+                let status = match &shortcut {
+                    Some(shortcut) => format!("{double_copy} · {shortcut}"),
+                    None => double_copy,
+                };
+                match grab(&conn, root, shortcut.as_ref()) {
+                    Ok(true) => crate::ui::set_hotkey_status(&app, &status),
+                    Ok(false) => failed(&app, IN_USE),
+                    Err(error) => failed(&app, &format!("Shortcut unavailable: {error}")),
+                }
+                if setting.changed().await.is_err() {
+                    return;
+                }
+            }
+        }
+    });
     let mut pressed = std::collections::HashSet::new();
     let mut detector = DoubleCopy::new(ms);
-    crate::ui::set_hotkey_status(app, &format!("Ctrl+C+C · {ms} ms (X11)"));
     loop {
         let (key, down) = match conn.wait_for_event()? {
             Event::XinputRawKeyPress(e) => (e.detail, true),
             Event::XinputRawKeyRelease(e) => (e.detail, false),
+            // These come from the grab only; the raw events above cover all keys.
+            Event::XinputKeyPress(e) => {
+                if !e.flags.contains(xinput::KeyEventFlags::KEY_REPEAT) {
+                    crate::ui::quick_from_selection(app.clone());
+                }
+                continue;
+            }
             _ => continue,
         };
+        let key = key as u8;
         if down {
             pressed.insert(key);
         } else {
@@ -126,5 +298,19 @@ fn x11(app: &AppHandle, ms: u64) -> anyhow::Result<()> {
         ) {
             crate::ui::quick_from_clipboard(app.clone());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn desktop_descriptions_become_readable() {
+        assert_eq!(super::readable("Ctrl+Alt+D"), "Ctrl+Alt+D");
+        assert_eq!(super::readable("Press <Control><Alt>o"), "Ctrl+Alt+o");
+        assert_eq!(
+            super::readable("<Super><Shift>F5 drücken"),
+            "Super+Shift+F5 drücken"
+        );
+        assert_eq!(super::readable(""), "");
     }
 }

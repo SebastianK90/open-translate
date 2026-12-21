@@ -1,9 +1,11 @@
-//! Ctrl+C+C through the clipboard listener API: no system-wide keyboard hook.
-use super::DoubleClipboard;
+//! Ctrl+C+C through the clipboard listener API and the shortcut through RegisterHotKey:
+//! no system-wide keyboard hook.
+use super::{DoubleClipboard, IN_USE, Shortcut, failed};
 use std::{
     sync::{Mutex, OnceLock, mpsc},
     time::Instant,
 };
+use tokio::sync::watch;
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
     System::{
@@ -12,13 +14,47 @@ use windows_sys::Win32::{
     },
     UI::{
         Input::KeyboardAndMouse::{
-            GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+            GetAsyncKeyState, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
+            RegisterHotKey, UnregisterHotKey, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
         },
         WindowsAndMessaging::*,
     },
 };
 
-static STATE: OnceLock<Mutex<(DoubleClipboard, mpsc::SyncSender<()>)>> = OnceLock::new();
+/// What to translate: the clipboard after Ctrl+C+C, or the selection for the shortcut.
+#[derive(Clone, Copy)]
+enum Trigger {
+    Clipboard,
+    Selection,
+}
+static STATE: OnceLock<Mutex<(DoubleClipboard, mpsc::SyncSender<Trigger>)>> = OnceLock::new();
+const HOTKEY_ID: i32 = 1;
+const SETTING_CHANGED: u32 = WM_APP;
+
+/// Must run on the window's thread, which owns the registration.
+fn register(app: &tauri::AppHandle, hwnd: HWND, ms: u64, shortcut: Option<&Shortcut>) {
+    let double_copy = format!("Ctrl+C+C · {ms} ms (Windows)");
+    unsafe { UnregisterHotKey(hwnd, HOTKEY_ID) };
+    let Some(shortcut) = shortcut else {
+        return crate::ui::set_hotkey_status(app, &double_copy);
+    };
+    let mut modifiers = MOD_NOREPEAT;
+    for (held, modifier) in [
+        (shortcut.ctrl, MOD_CONTROL),
+        (shortcut.alt, MOD_ALT),
+        (shortcut.shift, MOD_SHIFT),
+        (shortcut.logo, MOD_WIN),
+    ] {
+        if held {
+            modifiers |= modifier;
+        }
+    }
+    if unsafe { RegisterHotKey(hwnd, HOTKEY_ID, modifiers, shortcut.virtual_key()) } == 0 {
+        failed(app, IN_USE);
+    } else {
+        crate::ui::set_hotkey_status(app, &format!("{double_copy} · {shortcut}"));
+    }
+}
 
 /// Ctrl alone is held and the new clipboard content does not come from this app.
 fn ctrl_copy_by_other_app() -> bool {
@@ -45,16 +81,16 @@ unsafe extern "system" fn window_proc(
             && let Ok(mut state) = state.lock()
             && state.0.update(ctrl_copy_by_other_app(), Instant::now())
         {
-            let _ = state.1.try_send(());
+            let _ = state.1.try_send(Trigger::Clipboard);
         }
         return 0;
     }
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
-pub fn start(app: tauri::AppHandle, ms: u64) {
+pub fn start(app: tauri::AppHandle, ms: u64, mut setting: watch::Receiver<Option<Shortcut>>) {
     let (tx, rx) = mpsc::sync_channel(1);
-    let _ = STATE.set(Mutex::new((DoubleClipboard::new(ms), tx)));
+    let _ = STATE.set(Mutex::new((DoubleClipboard::new(ms), tx.clone())));
     let status_app = app.clone();
     std::thread::spawn(move || {
         let instance = unsafe { GetModuleHandleW(std::ptr::null()) };
@@ -88,19 +124,39 @@ pub fn start(app: tauri::AppHandle, ms: u64) {
             );
             return;
         }
-        crate::ui::set_hotkey_status(&status_app, &format!("Ctrl+C+C · {ms} ms (Windows)"));
-        let mut message = unsafe { std::mem::zeroed() };
+        let shortcut = setting.borrow_and_update().clone();
+        register(&status_app, hwnd, ms, shortcut.as_ref());
+        let mut changes = setting.clone();
+        let window = hwnd as isize;
+        tauri::async_runtime::spawn(async move {
+            while changes.changed().await.is_ok() {
+                unsafe { PostMessageW(window as HWND, SETTING_CHANGED, 0, 0) };
+            }
+        });
+        let mut message: MSG = unsafe { std::mem::zeroed() };
         while unsafe { GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) } > 0 {
-            unsafe {
-                TranslateMessage(&message);
-                DispatchMessageW(&message);
+            match message.message {
+                WM_HOTKEY => {
+                    let _ = tx.try_send(Trigger::Selection);
+                }
+                SETTING_CHANGED => {
+                    let shortcut = setting.borrow().clone();
+                    register(&status_app, hwnd, ms, shortcut.as_ref());
+                }
+                _ => unsafe {
+                    TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                },
             }
         }
     });
     std::thread::spawn(move || {
-        while rx.recv().is_ok() {
-            // Leave the original copy shortcut untouched and allow its clipboard write.
-            crate::ui::quick_from_clipboard(app.clone());
+        while let Ok(trigger) = rx.recv() {
+            match trigger {
+                // Leave the original copy shortcut untouched and allow its clipboard write.
+                Trigger::Clipboard => crate::ui::quick_from_clipboard(app.clone()),
+                Trigger::Selection => crate::ui::quick_from_selection(app.clone()),
+            }
         }
     });
 }

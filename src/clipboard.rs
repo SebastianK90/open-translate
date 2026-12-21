@@ -79,10 +79,16 @@ fn validate_primary(text: String) -> Result<String> {
     Ok(text)
 }
 #[cfg(target_os = "linux")]
-pub fn read_primary() -> Result<String> {
+pub fn read_selection() -> Result<String> {
     let (tx, rx) = mpsc::channel();
     worker().send(Command::ReadPrimary(tx))?;
     validate_primary(rx.recv_timeout(std::time::Duration::from_secs(2))??)
+}
+/// Windows has no separate selection buffer: the program in front copies its selection.
+#[cfg(target_os = "windows")]
+pub fn read_selection() -> Result<String> {
+    crate::replacement::copy_selection().map_err(anyhow::Error::msg)?;
+    read_text()
 }
 
 #[cfg(all(test, target_os = "linux"))]

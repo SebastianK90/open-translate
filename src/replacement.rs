@@ -110,6 +110,33 @@ mod windows {
             .into_iter()
             .any(|k| unsafe { GetAsyncKeyState(k as i32) } < 0)
     }
+    /// Lets the focused program copy its selection, for the configurable shortcut.
+    pub fn copy_selection() -> Result<(), String> {
+        let wait = |ms, done: &dyn Fn() -> bool| {
+            let start = Instant::now();
+            while !done() {
+                if start.elapsed() > Duration::from_millis(ms) {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            true
+        };
+        // While the shortcut is still held, the program would receive Ctrl+Alt+C.
+        if !wait(2000, &|| !modifiers_down()) {
+            return Err("Release the shortcut keys and try again.".into());
+        }
+        let before = unsafe { GetClipboardSequenceNumber() };
+        chord(u16::from(b'C'))?;
+        if !wait(800, &|| unsafe { GetClipboardSequenceNumber() } != before) {
+            return Err(
+                "No text selection available. Select text in the source application.".into(),
+            );
+        }
+        // Some programs write several formats one after the other.
+        std::thread::sleep(Duration::from_millis(70));
+        Ok(())
+    }
     pub fn replace(
         target: Target,
         original: &str,
@@ -179,4 +206,4 @@ mod windows {
     }
 }
 #[cfg(target_os = "windows")]
-pub use windows::{capture, replace};
+pub use windows::{capture, copy_selection, replace};

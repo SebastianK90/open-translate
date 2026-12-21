@@ -1,6 +1,6 @@
 [package]
 name = "open-translate"
-version = "0.1.52"
+version = "0.1.53"
 edition = "2024"
 license = "MIT"
 description = "Independent Windows and Linux desktop translation client with Quick Assist, local OCR and document translation"
