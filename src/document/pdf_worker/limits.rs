@@ -187,8 +187,11 @@ mod tests {
         let mut command = Command::new(std::env::current_exe().unwrap());
         command
             .args(["--exact", name.split_once("::").unwrap().1, "--nocapture"])
-            .env("DEEPL_LIMITS_TEST_CHILD", "1")
-            .env("DEEPL_LIMITS_TEST_FD", descriptor.as_raw_fd().to_string());
+            .env("OPEN_TRANSLATE_LIMITS_TEST_CHILD", "1")
+            .env(
+                "OPEN_TRANSLATE_LIMITS_TEST_FD",
+                descriptor.as_raw_fd().to_string(),
+            );
         configure(&mut command).unwrap();
         // libtest creates a new test thread after exec. PDEATHSIG belongs to
         // the original child thread, so inspect it here instead of querying
@@ -218,7 +221,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn linux_probe_child() {
-        if std::env::var_os("DEEPL_LIMITS_TEST_CHILD").is_none() {
+        if std::env::var_os("OPEN_TRANSLATE_LIMITS_TEST_CHILD").is_none() {
             return;
         }
         for (resource, soft, hard) in [
@@ -240,7 +243,7 @@ mod tests {
             1
         );
         assert_eq!(unsafe { libc::getpgrp() }, unsafe { libc::getpid() });
-        let descriptor: i32 = std::env::var("DEEPL_LIMITS_TEST_FD")
+        let descriptor: i32 = std::env::var("OPEN_TRANSLATE_LIMITS_TEST_FD")
             .unwrap()
             .parse()
             .unwrap();
@@ -264,8 +267,8 @@ mod tests {
         let mut command = Command::new(std::env::current_exe().unwrap());
         command
             .args(["--exact", name.split_once("::").unwrap().1])
-            .env("DEEPL_LIMITS_TEST_CHILD", "1")
-            .env("DEEPL_LIMITS_TEST_READY", &ready)
+            .env("OPEN_TRANSLATE_LIMITS_TEST_CHILD", "1")
+            .env("OPEN_TRANSLATE_LIMITS_TEST_READY", &ready)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
@@ -338,12 +341,12 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_waiting_child() {
-        if std::env::var_os("DEEPL_LIMITS_TEST_CHILD").is_none() {
+        if std::env::var_os("OPEN_TRANSLATE_LIMITS_TEST_CHILD").is_none() {
             return;
         }
         use std::io::Read;
         std::fs::write(
-            std::env::var_os("DEEPL_LIMITS_TEST_READY").unwrap(),
+            std::env::var_os("OPEN_TRANSLATE_LIMITS_TEST_READY").unwrap(),
             b"ready",
         )
         .unwrap();

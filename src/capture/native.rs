@@ -73,7 +73,7 @@ pub fn select(hint: &str) -> Result<Option<arboard::ImageData<'static>>> {
             click_select: false,
         });
         let instance = GetModuleHandleW(null());
-        let class = windows_sys::w!("DeepLClientLocalCapture");
+        let class = windows_sys::w!("OpenTranslateLocalCapture");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(procedure),
             hInstance: instance,
@@ -89,7 +89,7 @@ pub fn select(hint: &str) -> Result<Option<arboard::ImageData<'static>>> {
         let handle = CreateWindowExW(
             style,
             class,
-            windows_sys::w!("DeepL Client – Screenshot"),
+            windows_sys::w!("Open Translate – Screenshot"),
             WS_POPUP,
             x,
             y,

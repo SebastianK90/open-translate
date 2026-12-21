@@ -13,7 +13,7 @@ const {spawnSync} = require('node:child_process');
   for (const command of ['gio', 'desktop-file-validate']) {
     assert.equal(spawnSync('which', [command]).status, 0, `${command} is required`);
   }
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deepl-desktop-check-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'open-translate-desktop-check-'));
   const failures = [];
   try {
     const names = ['plain AppImage', 'quote"name', 'back\\slash', 'dollar$`name', 'percent%name', "Unicode-ä's;name"];
@@ -28,7 +28,7 @@ const {spawnSync} = require('node:child_process');
       const setup = spawnSync(process.execPath, ['scripts/install-desktop-entry.cjs', executable], {env, encoding: 'utf8'});
       try {
         assert.equal(setup.status, 0, setup.stderr);
-        const entry = path.join(env.XDG_DATA_HOME, 'applications/dev.local.deepl-client.desktop');
+        const entry = path.join(env.XDG_DATA_HOME, 'applications/dev.local.open-translate.desktop');
         const validation = spawnSync('desktop-file-validate', [entry], {encoding: 'utf8'});
         assert.equal(validation.status, 0, validation.stdout + validation.stderr);
         const launch = spawnSync('gio', ['launch', entry], {env, encoding: 'utf8', timeout: 5000});
@@ -52,7 +52,7 @@ const {spawnSync} = require('node:child_process');
       const env = {...process.env, XDG_DATA_HOME: path.join(root, 'rejected')};
       const result = spawnSync(process.execPath, ['scripts/install-desktop-entry.cjs', executable], {env, encoding: 'utf8'});
       assert.notEqual(result.status, 0, 'Unsupported paths must fail clearly.');
-      assert(!fs.existsSync(path.join(env.XDG_DATA_HOME, 'applications/dev.local.deepl-client.desktop')));
+      assert(!fs.existsSync(path.join(env.XDG_DATA_HOME, 'applications/dev.local.open-translate.desktop')));
     }
     assert.equal(failures.length, 0, failures.join('\n'));
     console.log(`Desktop entry checks passed: ${names.length} real launches, exact paths/arguments, custom entries preserved.`);

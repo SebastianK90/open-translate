@@ -127,8 +127,11 @@ fn run(
         .arg("--pdf-worker")
         .env_clear()
         .envs(preserved)
-        .env("DEEPL_PDF_WORKER", "1")
-        .env("DEEPL_PDF_ENGINE_CACHE", directory.path().join("engine"))
+        .env("OPEN_TRANSLATE_PDF_WORKER", "1")
+        .env(
+            "OPEN_TRANSLATE_PDF_ENGINE_CACHE",
+            directory.path().join("engine"),
+        )
         .current_dir(directory.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -270,7 +273,7 @@ fn run(
 }
 pub(crate) fn child_entry() -> Result<()> {
     ensure!(
-        std::env::var_os("DEEPL_PDF_WORKER").as_deref() == Some(std::ffi::OsStr::new("1")),
+        std::env::var_os("OPEN_TRANSLATE_PDF_WORKER").as_deref() == Some(std::ffi::OsStr::new("1")),
         "Invalid PDF process call."
     );
     let mut stdin = std::io::stdin().lock();
@@ -424,9 +427,9 @@ mod tests {
     fn worker_does_not_inherit_custom_environment_secrets() {
         // Finish reading the complete INPUT frame before returning a successful OUTPUT.
         let mut command = shell(
-            r#"/usr/bin/dd bs=1 count=14 of=/dev/null status=none || exit 43; if [ -n "$DEEPL_SYNTHETIC_SECRET" ]; then exit 42; fi; printf '\004\005\000\000\000'; printf '%%PDF-'"#,
+            r#"/usr/bin/dd bs=1 count=14 of=/dev/null status=none || exit 43; if [ -n "$OPEN_TRANSLATE_SYNTHETIC_SECRET" ]; then exit 42; fi; printf '\004\005\000\000\000'; printf '%%PDF-'"#,
         );
-        command.env("DEEPL_SYNTHETIC_SECRET", "inert fixture");
+        command.env("OPEN_TRANSLATE_SYNTHETIC_SECRET", "inert fixture");
         let output = run(
             command,
             b"%PDF-test".to_vec(),

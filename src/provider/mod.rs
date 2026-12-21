@@ -139,7 +139,7 @@ pub fn client(web: bool) -> Result<Client, ProviderError> {
     Ok(Client::builder()
         .https_only(true)
         .cookie_store(web)
-        .user_agent(concat!("DeepLClient/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("OpenTranslate/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(10))
         .timeout(std::time::Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
@@ -179,8 +179,8 @@ async fn send_retrying_after(
     let status = response.status().as_u16();
     match again {
         Some(again) if matches!(status, 500 | 502 | 503 | 504) => {
-            if std::env::var_os("DEEPL_CLIENT_DEBUG").is_some() {
-                eprintln!("[deepl-client] HTTP {status}: retrying once");
+            if std::env::var_os("OPEN_TRANSLATE_DEBUG").is_some() {
+                eprintln!("[open-translate] HTTP {status}: retrying once");
             }
             tokio::time::sleep(pause).await;
             Ok(again.send().await?)
@@ -205,9 +205,9 @@ pub async fn body(
         bytes.extend_from_slice(&chunk);
     }
     // Opt-in diagnosis from a terminal; responses never contain the key.
-    if std::env::var_os("DEEPL_CLIENT_DEBUG").is_some() {
+    if std::env::var_os("OPEN_TRANSLATE_DEBUG").is_some() {
         eprintln!(
-            "[deepl-client] HTTP {status}: {}",
+            "[open-translate] HTTP {status}: {}",
             String::from_utf8_lossy(&bytes[..bytes.len().min(4_000)])
         );
     }

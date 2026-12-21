@@ -9,7 +9,7 @@ function parseLock(text) {
     return {name: value('name'), version: value('version')};
   });
   if (!packages.length || packages.some(p => !p.name || !p.version)) throw new Error('Invalid or empty Cargo.lock');
-  return packages.filter(p => p.name !== 'deepl-client');
+  return packages.filter(p => p.name !== 'open-translate');
 }
 function assessFinding(pkg, advisory, exceptions, {today = new Date().toISOString().slice(0,10)} = {}) {
   const affected = advisory.affected || [];

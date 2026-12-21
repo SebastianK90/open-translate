@@ -339,7 +339,7 @@ struct QuickContext {
 fn keep_quick_open_for_test() -> bool {
     #[cfg(debug_assertions)]
     {
-        std::env::var_os("DEEPL_CLIENT_UI_TEST").is_some()
+        std::env::var_os("OPEN_TRANSLATE_UI_TEST").is_some()
     }
     #[cfg(not(debug_assertions))]
     {
@@ -549,11 +549,7 @@ async fn save_api_key(key: String, service: Option<ProviderMode>) -> Result<(), 
 async fn delete_api_key(service: Option<ProviderMode>) -> Result<(), String> {
     let name = key_name(service)?;
     tokio::task::spawn_blocking(move || {
-        let e = key_entry(name).map_err(|e| e.to_string())?;
-        match e.delete_credential() {
-            Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
-            Err(e) => Err(e.to_string()),
-        }
+        crate::core::config::delete_key(name).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -981,18 +977,18 @@ fn update_tray(app: &tauri::AppHandle, mode: ProviderMode) {
         // The Linux tray (StatusNotifierItem) shows the title in bold above the tooltip.
         #[cfg(target_os = "linux")]
         let tooltip = {
-            let _ = tray.set_title(Some("DeepL Client"));
+            let _ = tray.set_title(Some("Open Translate"));
             format!("{version} · {label}")
         };
         #[cfg(not(target_os = "linux"))]
-        let tooltip = format!("DeepL Client {version} · {label}");
+        let tooltip = format!("Open Translate {version} · {label}");
         let _ = tray.set_tooltip(Some(tooltip));
         let color = match mode {
             ProviderMode::Api => [42, 137, 130, 255],
             ProviderMode::Web => [204, 146, 65, 255],
-            ProviderMode::Google | ProviderMode::Gemini | ProviderMode::Azure => {
-                [66, 118, 214, 255]
-            }
+            ProviderMode::Google => [219, 68, 55, 255],
+            ProviderMode::Gemini => [150, 90, 220, 255],
+            ProviderMode::Azure => [0, 120, 212, 255],
         };
         let _ = tray.set_icon(Some(tauri::image::Image::new_owned(
             tray_pixels(color),

@@ -32,13 +32,13 @@ for (const lang of languages) {
   const candidates = packageFiles(languagePackage(lang))
     .filter(p => p.endsWith('/' + lang + '.traineddata') && fs.existsSync(p));
   if (candidates.length !== 1) throw new Error('Missing/ambiguous traineddata for ' + lang);
-  files['/usr/share/deepl-client/tessdata/' + lang + '.traineddata'] = candidates[0];
+  files['/usr/share/open-translate/tessdata/' + lang + '.traineddata'] = candidates[0];
 }
 for (const pkg of [debian ? 'tesseract-ocr' : 'tesseract', ...languages.map(languagePackage)]) {
   const license = '/usr/share/doc/' + pkg + '/copyright';
-  if (fs.existsSync(license)) files['/usr/share/doc/deepl-client/ocr/' + pkg + '-copyright'] = license;
+  if (fs.existsSync(license)) files['/usr/share/doc/open-translate/ocr/' + pkg + '-copyright'] = license;
   for (const notice of packageFiles(pkg).filter(p => p.startsWith('/usr/share/licenses/') && fs.existsSync(p) && fs.statSync(p).isFile())) {
-    files['/usr/share/doc/deepl-client/ocr/' + pkg + '-' + require('node:path').basename(notice)] = notice;
+    files['/usr/share/doc/open-translate/ocr/' + pkg + '-' + require('node:path').basename(notice)] = notice;
   }
 }
 for (const name of ['DejaVuSans.ttf', 'DejaVuSans-Bold.ttf', 'DejaVuSans-Oblique.ttf', 'DejaVuSans-BoldOblique.ttf']) {
@@ -46,7 +46,7 @@ for (const name of ['DejaVuSans.ttf', 'DejaVuSans-Bold.ttf', 'DejaVuSans-Oblique
   if (!fs.existsSync(font)) throw new Error('Missing PDF font: ' + font);
   files['/usr/share/fonts/truetype/dejavu/' + name] = font;
 }
-files['/usr/share/doc/deepl-client/fonts/copyright'] = debian
+files['/usr/share/doc/open-translate/fonts/copyright'] = debian
   ? '/usr/share/doc/fonts-dejavu-core/copyright' : '/usr/share/licenses/ttf-dejavu/LICENSE';
 fs.writeFileSync('.tools/appimage-ocr.conf.json', JSON.stringify({bundle: {linux: {appimage: {files}}}}, null, 2));
 NODE
@@ -63,10 +63,10 @@ fi
 (cd "$verify_dir" && "${images[0]}" --appimage-extract >/dev/null)
 appdir="$verify_dir/squashfs-root"
 bin="$appdir/usr/bin"
-tessdata="$appdir/usr/share/deepl-client/tessdata"
+tessdata="$appdir/usr/share/open-translate/tessdata"
 # linuxdeploy rewrites RPATH, so checks do not use host LD_LIBRARY_PATH.
-env -u APPDIR -u LD_LIBRARY_PATH "$bin/deepl-client" --verify-pdf-engine
-env -u APPDIR -u LD_LIBRARY_PATH "$bin/deepl-client" --verify-pdf-worker
+env -u APPDIR -u LD_LIBRARY_PATH "$bin/open-translate" --verify-pdf-engine
+env -u APPDIR -u LD_LIBRARY_PATH "$bin/open-translate" --verify-pdf-worker
 env -u APPDIR -u LD_LIBRARY_PATH "$bin/tesseract" --version
 for lang in eng deu fra ces ita jpn; do test -s "$tessdata/$lang.traineddata"; done
 for font in DejaVuSans.ttf DejaVuSans-Bold.ttf DejaVuSans-Oblique.ttf DejaVuSans-BoldOblique.ttf; do test -s "$appdir/usr/share/fonts/truetype/dejavu/$font"; done
@@ -76,7 +76,7 @@ const fs = require('node:fs');
 fs.writeFileSync(process.argv[2], Buffer.concat([Buffer.from('P5\n100 100\n255\n'), Buffer.alloc(10000, 255)]));
 NODE
 env -u APPDIR -u LD_LIBRARY_PATH "$bin/tesseract" "$verify_dir/ocr-fixture.pgm" stdout --tessdata-dir "$tessdata" -l eng+deu+fra+ces+ita+jpn --psm 6 > "$verify_dir/ocr-result.txt"
-for executable in "$bin/deepl-client" "$bin/tesseract"; do
+for executable in "$bin/open-translate" "$bin/tesseract"; do
   if env -u LD_LIBRARY_PATH ldd "$executable" | grep -q 'not found'; then
     echo "Missing bundled native dependency: $executable" >&2
     exit 1

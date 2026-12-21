@@ -2,7 +2,7 @@
 """Check an isolated debug Quick Assist with the actual GTK/WebKit runtime.
 
 Requires KDE, xdotool, ImageMagick, and Tesseract (deu+eng).
-Pass --exe target/debug/deepl-client, or an extracted AppDir containing that
+Pass --exe target/debug/open-translate, or an extracted AppDir containing that
 same debug binary, to check the libraries shipped in an AppImage. No real
 clipboard, translation request, or user profile is used.
 """
@@ -45,8 +45,8 @@ def main():
     profile = root / '.tools' / 'quick-layout-native-check' / args.name
     profile.mkdir(parents=True, exist_ok=True)
     (profile / 'config.toml').write_text('provider="web"\nui_language="de"\ntheme="light"\nhistory_enabled=false\n')
-    env = dict(os.environ, DEEPL_CLIENT_TEST_DIR=str(profile),
-               DEEPL_CLIENT_UI_TEST='1', DEEPL_CLIENT_PLACEMENT_TEST='1',
+    env = dict(os.environ, OPEN_TRANSLATE_TEST_DIR=str(profile),
+               OPEN_TRANSLATE_UI_TEST='1', OPEN_TRANSLATE_PLACEMENT_TEST='1',
                XDG_CONFIG_HOME=str(profile / 'config'), XDG_DATA_HOME=str(profile / 'data'),
                XDG_CACHE_HOME=str(profile / 'cache'))
     log = (profile / 'process.log').open('w')

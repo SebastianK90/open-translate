@@ -13,7 +13,7 @@ fn bundled_tesseract(
 ) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
     let directory = executable.parent()?;
     let binary = directory.join("tesseract");
-    let data = directory.parent()?.join("share/deepl-client/tessdata");
+    let data = directory.parent()?.join("share/open-translate/tessdata");
     (binary.is_file() && data.is_dir()).then_some((binary, data))
 }
 fn image_permit(
@@ -453,14 +453,14 @@ mod tests {
     fn appimage_ocr_paths_are_relative_to_the_running_binary() {
         let root = tempfile::tempdir().unwrap();
         let bin = root.path().join("usr/bin");
-        let data = root.path().join("usr/share/deepl-client/tessdata");
+        let data = root.path().join("usr/share/open-translate/tessdata");
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::create_dir_all(&data).unwrap();
         std::fs::write(bin.join("tesseract"), b"fixture").unwrap();
-        let (engine, models) = bundled_tesseract(&bin.join("deepl-client")).unwrap();
+        let (engine, models) = bundled_tesseract(&bin.join("open-translate")).unwrap();
         assert_eq!(engine, bin.join("tesseract"));
         assert_eq!(models, data);
-        assert!(bundled_tesseract(&root.path().join("elsewhere/deepl-client")).is_none());
+        assert!(bundled_tesseract(&root.path().join("elsewhere/open-translate")).is_none());
     }
     fn png(width: u32, height: u32) -> Vec<u8> {
         let mut data = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();

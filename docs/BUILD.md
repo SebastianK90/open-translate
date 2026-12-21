@@ -17,11 +17,11 @@ Release build:
 
 ```powershell
 cargo build --release --locked --target x86_64-pc-windows-msvc
-node scripts/verify-windows-exe.cjs target/x86_64-pc-windows-msvc/release/deepl-client.exe
-.\target\x86_64-pc-windows-msvc\release\deepl-client.exe --verify-pdf-engine
+node scripts/verify-windows-exe.cjs target/x86_64-pc-windows-msvc/release/open-translate.exe
+.\target\x86_64-pc-windows-msvc\release\open-translate.exe --verify-pdf-engine
 ```
 
-Distribute `target/x86_64-pc-windows-msvc/release/deepl-client.exe`. Keep `.cargo/config.toml`: it enables the static CRT used by the single-EXE build. The PE verifier rejects WebView2Loader, PDFium and additional VC/GNU runtime DLL imports. WebView2 Runtime and Windows system DLLs remain system prerequisites. PDFium is embedded and extracted to a private application cache when required. Windows OCR and fonts are supplied by Windows.
+Distribute `target/x86_64-pc-windows-msvc/release/open-translate.exe`. Keep `.cargo/config.toml`: it enables the static CRT used by the single-EXE build. The PE verifier rejects WebView2Loader, PDFium and additional VC/GNU runtime DLL imports. WebView2 Runtime and Windows system DLLs remain system prerequisites. PDFium is embedded and extracted to a private application cache when required. Windows OCR and fonts are supplied by Windows.
 
 ## Linux
 
@@ -99,9 +99,9 @@ close_range(CLOEXEC); there is no silent unrestricted worker fallback.
 
 ### Native Quick Assist layout check
 
-After a debug build, run `python3 scripts/quick-layout-native-check.py --exe target/debug/deepl-client` in KDE. It uses a private profile and empty UI fixture, checks the configured default and enforced minimum sizes, and verifies the title controls and action row in a native screenshot. It requires xdotool, ImageMagick 7 and Tesseract with German/English data.
+After a debug build, run `python3 scripts/quick-layout-native-check.py --exe target/debug/open-translate` in KDE. It uses a private profile and empty UI fixture, checks the configured default and enforced minimum sizes, and verifies the title controls and action row in a native screenshot. It requires xdotool, ImageMagick 7 and Tesseract with German/English data.
 
-For AppImage runtime compatibility, extract the AppImage into a disposable copy, replace only its `usr/bin/deepl-client` with the debug binary, and pass that copy's `AppRun` to `--exe`. Never publish this debug fixture as a release artifact.
+For AppImage runtime compatibility, extract the AppImage into a disposable copy, replace only its `usr/bin/open-translate` with the debug binary, and pass that copy's `AppRun` to `--exe`. Never publish this debug fixture as a release artifact.
 
 The v0.1.4 layout correction must be checked at both the default 560 × 340 window size and the 492 × 292 minimum. The native check attempts an undersized resize and records both geometries. Screenshots, OCR output and result JSON are stored under ignored `.tools/quick-layout-native-check/<name>/`; the fixture does not use the real clipboard or translation service.
 

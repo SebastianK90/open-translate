@@ -131,7 +131,7 @@ mod tests {
             "XWayland must use the independently positioned language window, even in a Wayland desktop session"
         );
         let window = gtk::Window::new(gtk::WindowType::Toplevel);
-        window.set_title("DeepL Client placement regression fixture");
+        window.set_title("Open Translate placement regression fixture");
         window.set_decorated(false);
         window.set_default_size(492, 292);
         let settle = || {

@@ -8,7 +8,7 @@ if(scanner) {
  const pkg={name:'example',version:'1.2.3'};
  const maintenance={id:'RUSTSEC-2026-0001',affected:[{database_specific:{informational:'unmaintained'}}]};
  const exception={...pkg,advisory:maintenance.id,kind:'unmaintained',expires:'2027-01-01',reason:'Tracked migration'};
- test('scans registry and local backports, excluding only the root application',()=>assert.deepEqual(parseLock('version = 4\n[[package]]\nname = "deepl-client"\nversion = "0.1.2"\n[[package]]\nname = "glib"\nversion = "0.18.5"\n[[package]]\nname = "example"\nversion = "1.2.3"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n'),[{name:'glib',version:'0.18.5'},{name:'example',version:'1.2.3'}]));
+ test('scans registry and local backports, excluding only the root application',()=>assert.deepEqual(parseLock('version = 4\n[[package]]\nname = "open-translate"\nversion = "0.1.2"\n[[package]]\nname = "glib"\nversion = "0.18.5"\n[[package]]\nname = "example"\nversion = "1.2.3"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n'),[{name:'glib',version:'0.18.5'},{name:'example',version:'1.2.3'}]));
  test('fails on any unreviewed advisory',()=>assert.equal(assessFinding(pkg,maintenance,[],{today:'2026-11-02'}),'block'));
  test('permits only an exact, current maintenance exception',()=>{
   assert.equal(assessFinding(pkg,maintenance,[exception],{today:'2026-11-02'}),'maintenance');

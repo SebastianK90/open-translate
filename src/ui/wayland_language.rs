@@ -75,7 +75,7 @@ pub(super) async fn open(
             popover.connect_unmap(move |_| eprintln!("Picker {revision}: unmapped"));
             popover.connect_closed(move |_| eprintln!("Picker {revision}: closed"));
         }
-        popover.set_widget_name("deepl-language-picker");
+        popover.set_widget_name("open-translate-language-picker");
         popover.set_constrain_to(gtk::PopoverConstraint::None);
         popover.set_pointing_to(&gtk::gdk::Rectangle::new(anchor.x.round() as i32, anchor.y.round() as i32, anchor.width.round() as i32, anchor.height.round() as i32));
         let bounds=view.window().and_then(|w|view.display().monitor_at_window(&w)).map(|m|m.workarea());
@@ -108,7 +108,7 @@ pub(super) async fn open(
         let buttons_down=buttons.clone();search.connect_key_press_event(move |_,event| {if event.keyval()==gtk::gdk::keys::constants::Down {if let Some((button,_))=buttons_down.iter().find(|(b,_)|b.is_visible()){button.grab_focus();}gtk::glib::Propagation::Stop}else{gtk::glib::Propagation::Proceed}});
         scroll.add(&list);panel.pack_start(&search,false,false,0);panel.pack_start(&scroll,true,true,0);popover.add(&panel);
         let (bg,ink,line,hover)=if dark {("#172532","#e0e9f0","#2a3a49","#293d4e")}else{("#ffffff","#17334b","#dce5eb","#e3ecef")};
-        let css=gtk::CssProvider::new();let _=css.load_from_data(format!("#deepl-language-picker{{background:{bg};color:{ink};border:1px solid {line};}} #deepl-language-picker entry,#deepl-language-picker button{{background:{bg};color:{ink};font-size:13px;}} #deepl-language-picker button:hover{{background:{hover};}} ").as_bytes());
+        let css=gtk::CssProvider::new();let _=css.load_from_data(format!("#open-translate-language-picker{{background:{bg};color:{ink};border:1px solid {line};}} #open-translate-language-picker entry,#open-translate-language-picker button{{background:{bg};color:{ink};font-size:13px;}} #open-translate-language-picker button:hover{{background:{hover};}} ").as_bytes());
         let screen=view.screen();
         if let Some(screen)=&screen{gtk::StyleContext::add_provider_for_screen(screen,&css,gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);}
         let owner_closed=owner.clone();popover.connect_closed(move |_| {

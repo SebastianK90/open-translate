@@ -118,7 +118,7 @@ export const messages = [
 ['Im Screenshot wurde kein Text erkannt.','No text was recognized in the screenshot.','Na snímku nebyl rozpoznán žádný text.','Aucun texte n’a été reconnu dans la capture.','スクリーンショット内にテキストが見つかりませんでした。','Nessun testo riconosciuto nello screenshot.'],
 ['Der Screenshot enthält mehr als 100.000 Zeichen.','The screenshot contains more than 100,000 characters.','Snímek obsahuje více než 100 000 znaků.','La capture contient plus de 100 000 caractères.','スクリーンショットには 100,000 文字を超えるテキストが含まれています。','Lo screenshot contiene più di 100.000 caratteri.'],
 ['Übersetzer','Translator','Překladač','Traducteur','翻訳','Traduttore'],
-['Bearbeiten in DeepL','Edit in DeepL','Upravit v DeepL','Modifier dans DeepL','DeepL で編集','Modifica in DeepL'],
+['Bearbeiten in Open Translate','Edit in Open Translate','Upravit v Open Translate','Modifier dans Open Translate','Open Translate で編集','Modifica in Open Translate'],
 ['Ersetzen','Replace','Nahradit','Remplacer','置き換え','Sostituisci'],
 ['Fenster verschieben','Move window','Přesunout okno','Déplacer la fenêtre','ウィンドウを移動','Sposta finestra'],
 ['Editor-Fenstergröße','Editor window size','Velikost okna editoru','Taille de la fenêtre de l’éditeur','エディターのウィンドウサイズ','Dimensione finestra editor'],

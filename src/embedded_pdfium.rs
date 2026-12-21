@@ -28,13 +28,15 @@ fn decompress(payload: &[u8], limit: usize) -> Result<Vec<u8>> {
     Ok(decoded)
 }
 fn load() -> Result<Loaded> {
-    let base = if std::env::var_os("DEEPL_PDF_WORKER").as_deref() == Some(std::ffi::OsStr::new("1"))
+    let base = if std::env::var_os("OPEN_TRANSLATE_PDF_WORKER").as_deref()
+        == Some(std::ffi::OsStr::new("1"))
     {
         std::path::PathBuf::from(
-            std::env::var_os("DEEPL_PDF_ENGINE_CACHE").context("PDF process cache missing.")?,
+            std::env::var_os("OPEN_TRANSLATE_PDF_ENGINE_CACHE")
+                .context("PDF process cache missing.")?,
         )
     } else {
-        directories::ProjectDirs::from("dev", "Local", "DeepLClient")
+        directories::ProjectDirs::from("dev", "Local", "OpenTranslate")
             .context("Cache directory unavailable.")?
             .cache_dir()
             .join("pdf-engine")

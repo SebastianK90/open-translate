@@ -1,5 +1,5 @@
 [package]
-name = "deepl-client"
+name = "open-translate"
 version = "0.1.52"
 edition = "2024"
 license = "MIT"

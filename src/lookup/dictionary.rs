@@ -65,7 +65,7 @@ impl DictionaryClient {
                 .connect_timeout(Duration::from_secs(8))
                 .timeout(Duration::from_secs(20))
                 .redirect(reqwest::redirect::Policy::none())
-                .user_agent(concat!("DeepLClient/", env!("CARGO_PKG_VERSION")))
+                .user_agent(concat!("OpenTranslate/", env!("CARGO_PKG_VERSION")))
                 .build()
                 .map_err(|_| anyhow::anyhow!("Dictionary could not be initialized."))?,
             cache: Mutex::new(VecDeque::new()),

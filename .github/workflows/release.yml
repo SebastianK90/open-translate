@@ -79,7 +79,7 @@ jobs:
           for id in $(gh api "repos/$GH_REPO/actions/runs?head_sha=$sha&status=success&per_page=50" \
             --jq '.workflow_runs[] | select(.name=="Build and test" and (.event=="push" or .event=="workflow_dispatch") and .head_repository.full_name==env.GH_REPO) | .id'); do
             names=$(gh api "repos/$GH_REPO/actions/runs/$id/artifacts" --jq '[.artifacts[] | select(.expired | not) | .name] | sort | join(",")')
-            if [ "$names" = "DeepL-Client-Linux-AppImage,DeepL-Client-Windows" ]; then artifact_run=$id; break; fi
+            if [ "$names" = "Open-Translate-Linux-AppImage,Open-Translate-Windows" ]; then artifact_run=$id; break; fi
           done
           [ -n "$artifact_run" ] || later "No successful build with both binaries for $sha"
           { echo "SHA=$sha"; echo "TAG=$tag"; echo "VERSION=$version"; echo "ARTIFACT_RUN=$artifact_run"; } >> "$GITHUB_ENV"
@@ -87,38 +87,38 @@ jobs:
         if: env.SKIP != '1'
         run: |
           set -euo pipefail
-          gh run download "$ARTIFACT_RUN" --name DeepL-Client-Windows --dir win
-          gh run download "$ARTIFACT_RUN" --name DeepL-Client-Linux-AppImage --dir linux
+          gh run download "$ARTIFACT_RUN" --name Open-Translate-Windows --dir win
+          gh run download "$ARTIFACT_RUN" --name Open-Translate-Linux-AppImage --dir linux
           mkdir out
-          cp win/deepl-client.exe out/DeepL-Client-Windows-x86_64.exe
+          cp win/open-translate.exe out/Open-Translate-Windows-x86_64.exe
           appimages=(linux/*.AppImage)
           [ "${#appimages[@]}" -eq 1 ] || { echo "Expected one AppImage"; exit 1; }
-          cp "${appimages[0]}" out/DeepL-Client-Linux-x86_64.AppImage
-          (cd out && sha256sum DeepL-Client-Windows-x86_64.exe DeepL-Client-Linux-x86_64.AppImage > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          cp "${appimages[0]}" out/Open-Translate-Linux-x86_64.AppImage
+          (cd out && sha256sum Open-Translate-Windows-x86_64.exe Open-Translate-Linux-x86_64.AppImage > SHA256SUMS.txt && cat SHA256SUMS.txt)
       - name: Write release notes from CHANGELOG.md
         if: env.SKIP != '1'
         run: |
           set -euo pipefail
-          previous=$(gh api "repos/$GH_REPO/releases?per_page=20" --jq '[.[] | select(.draft | not)][0].tag_name')
-          [ -n "$previous" ] && [ "$previous" != null ] || { echo "No previous release found"; exit 1; }
+          previous=$(gh api "repos/$GH_REPO/releases?per_page=20" --jq '[.[] | select(.draft | not)][0].tag_name // empty')
           {
             echo "## Changes"
             gh api "repos/$GH_REPO/contents/CHANGELOG.md?ref=$SHA" -H 'Accept: application/vnd.github.raw' \
               | awk -v v="$VERSION" '$0 ~ "^## "v"( |$)" {f=1; next} /^## / {f=0} f'
             echo
             echo "## Downloads"
-            echo '- **Windows:** run `DeepL-Client-Windows-x86_64.exe` directly. No ZIP extraction or adjacent WebView2Loader.dll is required. The Microsoft Edge WebView2 Runtime must still be installed.'
-            echo '- **Linux:** make `DeepL-Client-Linux-x86_64.AppImage` executable and run it.'
+            echo '- **Windows:** run `Open-Translate-Windows-x86_64.exe` directly. No ZIP extraction or adjacent WebView2Loader.dll is required. The Microsoft Edge WebView2 Runtime must still be installed.'
+            echo '- **Linux:** make `Open-Translate-Linux-x86_64.AppImage` executable and run it.'
             echo '- `SHA256SUMS.txt` contains checksums for both binaries, which are the CI artifacts of the tagged commit.'
             echo
             echo "Source: [${SHA:0:7}](https://github.com/$GH_REPO/commit/$SHA)."
             echo
-            echo "[Full changelog](https://github.com/$GH_REPO/compare/$previous...$TAG)."
+            # The first release in a repository has nothing to compare with.
+            if [ -n "$previous" ]; then echo "[Full changelog](https://github.com/$GH_REPO/compare/$previous...$TAG)."; fi
           } > notes.md
           grep -q '^- ' notes.md || { echo "No CHANGELOG entry for $VERSION"; exit 1; }
           cat notes.md
       - name: Create release
         if: env.SKIP != '1'
         run: |
-          gh release create "$TAG" --target "$SHA" --title "DeepL Client $TAG" --notes-file notes.md --prerelease \
-            out/DeepL-Client-Windows-x86_64.exe out/DeepL-Client-Linux-x86_64.AppImage out/SHA256SUMS.txt
+          gh release create "$TAG" --target "$SHA" --title "Open Translate $TAG" --notes-file notes.md --prerelease \
+            out/Open-Translate-Windows-x86_64.exe out/Open-Translate-Linux-x86_64.AppImage out/SHA256SUMS.txt

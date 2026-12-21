@@ -58,9 +58,9 @@ fn plan(target: ShareTarget, text: &str, desktop: bool) -> Plan {
         };
     }
     let base = if desktop {
-        "mailto:?subject=DeepL%20Client"
+        "mailto:?subject=Open%20Translate"
     } else {
-        "https://outlook.office.com/mail/deeplink/compose?subject=DeepL%20Client"
+        "https://outlook.office.com/mail/deeplink/compose?subject=Open%20Translate"
     };
     let url = format!("{base}&body={}", encode(text));
     // Never truncate long text or split UTF-8 escapes to satisfy a protocol limit.
@@ -237,21 +237,24 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn programs_of_the_system_get_the_environment_without_the_appimage() {
-        let appdir = std::path::Path::new("/tmp/.mount_DeepL-x");
+        let appdir = std::path::Path::new("/tmp/.mount_OpenTr-x");
         let vars = [
             (
                 "LD_LIBRARY_PATH",
-                "/tmp/.mount_DeepL-x/usr/lib/:/tmp/.mount_DeepL-x/lib/:",
+                "/tmp/.mount_OpenTr-x/usr/lib/:/tmp/.mount_OpenTr-x/lib/:",
             ),
             (
                 "PATH",
-                "/tmp/.mount_DeepL-x/usr/bin/:/usr/local/bin:/usr/bin",
+                "/tmp/.mount_OpenTr-x/usr/bin/:/usr/local/bin:/usr/bin",
             ),
             (
                 "XDG_DATA_DIRS",
-                "/tmp/.mount_DeepL-x/usr/share:/usr/share:/usr/local/share",
+                "/tmp/.mount_OpenTr-x/usr/share:/usr/share:/usr/local/share",
             ),
-            ("GIO_MODULE_DIR", "/tmp/.mount_DeepL-x//usr/lib/gio/modules"),
+            (
+                "GIO_MODULE_DIR",
+                "/tmp/.mount_OpenTr-x//usr/lib/gio/modules",
+            ),
             ("GTK_THEME", "Adwaita:light"),
             ("HOME", "/home/user"),
         ]

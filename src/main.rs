@@ -65,7 +65,7 @@ fn main() {
                 .encode_utf16()
                 .chain(std::iter::once(0))
                 .collect();
-            let title: Vec<u16> = "DeepL Client"
+            let title: Vec<u16> = "Open Translate"
                 .encode_utf16()
                 .chain(std::iter::once(0))
                 .collect();

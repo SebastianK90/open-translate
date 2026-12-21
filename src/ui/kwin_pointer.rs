@@ -3,7 +3,7 @@ use gtk::{gio, glib, prelude::*};
 use serde::Deserialize;
 use std::sync::{Arc, Mutex};
 
-const INTERFACE: &str = "dev.local.DeepLClient.Pointer";
+const INTERFACE: &str = "dev.local.OpenTranslate.Pointer";
 const SCRIPTING: &str = "org.kde.kwin.Scripting";
 
 pub(super) fn required() -> bool {
@@ -118,9 +118,9 @@ async fn query() -> Result<Snapshot, String> {
         .0;
     let service = connection.unique_name().ok_or("Missing D-Bus name")?;
     let nonce = uuid::Uuid::new_v4().simple().to_string();
-    let name = format!("deepl-client-pointer-{nonce}");
-    let path = format!("/dev/local/DeepLClient/Pointer/p{nonce}");
-    let info = gio::DBusNodeInfo::for_xml("<node><interface name='dev.local.DeepLClient.Pointer'><method name='Report'><arg type='s' direction='in'/></method></interface></node>")
+    let name = format!("open-translate-pointer-{nonce}");
+    let path = format!("/dev/local/OpenTranslate/Pointer/p{nonce}");
+    let info = gio::DBusNodeInfo::for_xml("<node><interface name='dev.local.OpenTranslate.Pointer'><method name='Report'><arg type='s' direction='in'/></method></interface></node>")
         .map_err(|e| e.to_string())?;
     let interface = info
         .lookup_interface(INTERFACE)
@@ -131,8 +131,10 @@ async fn query() -> Result<Snapshot, String> {
         .register_object(&path, &interface)
         .method_call(move |_, source, _, _, method, parameters, invocation| {
             if source != Some(owner.as_str()) || method != "Report" {
-                invocation
-                    .return_dbus_error("dev.local.DeepLClient.Error", "Unexpected pointer sender");
+                invocation.return_dbus_error(
+                    "dev.local.OpenTranslate.Error",
+                    "Unexpected pointer sender",
+                );
                 return;
             }
             let result = parameters

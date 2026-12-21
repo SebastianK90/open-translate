@@ -16,12 +16,12 @@ pub enum NativeText {
 pub fn native_text(language: &str, text: NativeText) -> &'static str {
     let row = match text {
         NativeText::StartupFailed => [
-            "DeepL Client konnte nicht gestartet werden",
-            "DeepL Client could not be started",
-            "DeepL Client se nepodařilo spustit",
-            "DeepL Client n’a pas pu démarrer",
-            "DeepL Client を起動できませんでした",
-            "Impossibile avviare DeepL Client",
+            "Open Translate konnte nicht gestartet werden",
+            "Open Translate could not be started",
+            "Open Translate se nepodařilo spustit",
+            "Open Translate n’a pas pu démarrer",
+            "Open Translate を起動できませんでした",
+            "Impossibile avviare Open Translate",
         ],
         NativeText::SaveDocument => [
             "Dokument speichern",
@@ -48,12 +48,12 @@ pub fn native_text(language: &str, text: NativeText) -> &'static str {
             "Traduci il testo selezionato",
         ],
         NativeText::SelectArea => [
-            "DeepL – Bereich auswählen",
-            "DeepL – Select area",
-            "DeepL – Vybrat oblast",
-            "DeepL – Sélectionner une zone",
-            "DeepL – 範囲を選択",
-            "DeepL – Seleziona area",
+            "Open Translate – Bereich auswählen",
+            "Open Translate – Select area",
+            "Open Translate – Vybrat oblast",
+            "Open Translate – Sélectionner une zone",
+            "Open Translate – 範囲を選択",
+            "Open Translate – Seleziona area",
         ],
     };
     let column = match language {

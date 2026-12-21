@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "DeepL Client",
+  "productName": "Open Translate",
   "version": "0.1.52",
-  "identifier": "dev.local.deepl-client",
+  "identifier": "dev.local.open-translate",
   "build": {
     "frontendDist": "frontend"
   },
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "DeepL Client",
+        "title": "Open Translate",
         "width": 1140,
         "height": 760,
         "minWidth": 760,

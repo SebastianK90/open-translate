@@ -1054,9 +1054,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Local private PDF inspection; requires DEEPL_PDF_INSPECT and DEEPL_PDF_JSON"]
+    #[ignore = "Local private PDF inspection; requires OPEN_TRANSLATE_PDF_INSPECT and OPEN_TRANSLATE_PDF_JSON"]
     fn inspect_private_pdf_objects() -> Result<()> {
-        let bytes = std::fs::read(std::env::var("DEEPL_PDF_INSPECT")?)?;
+        let bytes = std::fs::read(std::env::var("OPEN_TRANSLATE_PDF_INSPECT")?)?;
         let pdfium = library()?;
         let doc = pdfium.load_pdf_from_byte_vec(bytes, None)?;
         let mut pages = Vec::new();
@@ -1081,18 +1081,18 @@ mod tests {
             pages.push(objects);
         }
         std::fs::write(
-            std::env::var("DEEPL_PDF_JSON")?,
+            std::env::var("OPEN_TRANSLATE_PDF_JSON")?,
             serde_json::to_vec_pretty(&pages)?,
         )?;
         Ok(())
     }
 
     #[test]
-    #[ignore = "Local PDF replay; requires explicit DEEPL_PDF_INPUT/OUTPUT/CALLS; never uses a network provider"]
+    #[ignore = "Local PDF replay; requires explicit OPEN_TRANSLATE_PDF_INPUT/OUTPUT/CALLS; never uses a network provider"]
     fn replay_private_pdf_with_local_translations() -> Result<()> {
-        let bytes = std::fs::read(std::env::var("DEEPL_PDF_INPUT")?)?;
+        let bytes = std::fs::read(std::env::var("OPEN_TRANSLATE_PDF_INPUT")?)?;
         let translations: Option<std::collections::HashMap<String, String>> =
-            std::env::var("DEEPL_PDF_TRANSLATIONS")
+            std::env::var("OPEN_TRANSLATE_PDF_TRANSLATIONS")
                 .ok()
                 .map(|path| -> Result<_> { Ok(serde_json::from_slice(&std::fs::read(path)?)?) })
                 .transpose()?;
@@ -1108,10 +1108,10 @@ mod tests {
             }
         });
         std::fs::write(
-            std::env::var("DEEPL_PDF_CALLS")?,
+            std::env::var("OPEN_TRANSLATE_PDF_CALLS")?,
             serde_json::to_vec_pretty(&calls)?,
         )?;
-        std::fs::write(std::env::var("DEEPL_PDF_OUTPUT")?, result?)?;
+        std::fs::write(std::env::var("OPEN_TRANSLATE_PDF_OUTPUT")?, result?)?;
         Ok(())
     }
 

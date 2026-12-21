@@ -1014,50 +1014,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "deepl-client"
-version = "0.1.52"
-dependencies = [
- "anyhow",
- "arboard",
- "ashpd",
- "async-trait",
- "async-tungstenite",
- "base64 0.23.1",
- "brotli-decompressor",
- "dbus-secret-service-keyring-store",
- "directories",
- "encoding_rs",
- "futures-util",
- "gtk",
- "image",
- "keyring-core",
- "libc",
- "msedge-tts",
- "pdfium-render",
- "quick-xml 0.42.0",
- "reqwest",
- "rmpv",
- "rustls",
- "scraper",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-runtime",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "toml",
- "ttf-parser",
- "uuid",
- "windows 0.101.0",
- "windows-native-keyring-store",
- "windows-sys 0.101.0",
- "x11rb 0.14.0",
- "zip",
-]
-
-[[package]]
 name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3035,6 +2991,50 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "open-translate"
+version = "0.1.52"
+dependencies = [
+ "anyhow",
+ "arboard",
+ "ashpd",
+ "async-trait",
+ "async-tungstenite",
+ "base64 0.23.1",
+ "brotli-decompressor",
+ "dbus-secret-service-keyring-store",
+ "directories",
+ "encoding_rs",
+ "futures-util",
+ "gtk",
+ "image",
+ "keyring-core",
+ "libc",
+ "msedge-tts",
+ "pdfium-render",
+ "quick-xml 0.42.0",
+ "reqwest",
+ "rmpv",
+ "rustls",
+ "scraper",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-runtime",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "ttf-parser",
+ "uuid",
+ "windows 0.101.0",
+ "windows-native-keyring-store",
+ "windows-sys 0.101.0",
+ "x11rb 0.14.0",
+ "zip",
+]
 
 [[package]]
 name = "openssl-probe"

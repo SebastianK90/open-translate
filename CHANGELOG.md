@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.1.52 — 2026-12-21
+
+- The app is now called **Open Translate** (before: DeepL Client) and lives in a new repository. On the first start it copies settings, history and API keys of DeepL Client; the old files and keys stay in place.
+- Each service has its own tray icon color: DeepL API teal, DeepL web amber, Google Cloud Translation red, Gemini violet, Azure blue.
+- The debug variable is now `OPEN_TRANSLATE_DEBUG=1`.
 - New service: Azure Translator (API 2026-06-06) for text and documents, with its own key in the credential store and a region setting. Resources in European regions other than Switzerland use Microsoft's European endpoint.
 - Documents translated with Azure wait up to two minutes when the free tier's rate limit is reached instead of failing. No new dependencies.
 

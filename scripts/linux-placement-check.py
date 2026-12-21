@@ -26,7 +26,7 @@ for policy in ['centered','mouse_cursor','remember_last']:
  cursor={'X':round(rect.x*scale+(snapshot['x']-source['x'])*rect.width*scale/source['width']), 'Y':round(rect.y*scale+(snapshot['y']-source['y'])*rect.height*scale/source['height'])}
  area=[work.x*scale,work.y*scale,work.width*scale,work.height*scale]
  with (directory/'process.log').open('w') as log:
-  process=subprocess.Popen([str(root/'target/debug/deepl-client')],env={**os.environ,'DEEPL_CLIENT_TEST_DIR':str(directory),'DEEPL_CLIENT_UI_TEST':'1','DEEPL_CLIENT_PLACEMENT_TEST':'1'},stdout=log,stderr=log,start_new_session=True)
+  process=subprocess.Popen([str(root/'target/debug/open-translate')],env={**os.environ,'OPEN_TRANSLATE_TEST_DIR':str(directory),'OPEN_TRANSLATE_UI_TEST':'1','OPEN_TRANSLATE_PLACEMENT_TEST':'1'},stdout=log,stderr=log,start_new_session=True)
   try:
    time.sleep(3)
    assert process.poll() is None

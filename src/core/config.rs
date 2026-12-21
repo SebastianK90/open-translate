@@ -263,19 +263,36 @@ pub struct Storage {
 impl Storage {
     pub fn discover() -> Result<Self> {
         #[cfg(debug_assertions)]
-        if let Some(path) = std::env::var_os("DEEPL_CLIENT_TEST_DIR") {
+        if let Some(path) = std::env::var_os("OPEN_TRANSLATE_TEST_DIR") {
             let path = PathBuf::from(path);
             return Ok(Self {
                 config: path.join("config.toml"),
                 history: path.join("history.json"),
             });
         }
-        let dirs = ProjectDirs::from("dev", "Local", "DeepLClient")
+        let dirs = ProjectDirs::from("dev", "Local", "OpenTranslate")
             .context("User directory unavailable")?;
-        Ok(Self {
+        let new = Self::in_dirs(&dirs);
+        if let Some(old) = ProjectDirs::from("dev", "Local", "DeepLClient") {
+            new.adopt(&Self::in_dirs(&old))?;
+        }
+        Ok(new)
+    }
+    fn in_dirs(dirs: &ProjectDirs) -> Self {
+        Self {
             config: dirs.config_dir().join("config.toml"),
             history: dirs.data_local_dir().join("history.json"),
-        })
+        }
+    }
+    /// Copies settings and history from before the app was renamed, once; the old files
+    /// stay. A failure stops the start: going on would write defaults and never retry.
+    fn adopt(&self, old: &Self) -> Result<()> {
+        for (new, old) in [(&self.config, &old.config), (&self.history, &old.history)] {
+            if !new.exists() && old.exists() {
+                atomic_write(new, &std::fs::read(old)?)?;
+            }
+        }
+        Ok(())
     }
     /// The interface language of a config that may be invalid otherwise; no defaults written.
     pub fn saved_ui_language(&self) -> Option<String> {
@@ -331,9 +348,11 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
 
 pub const CONFIG_RECOVERY_NOTICE: &str = "Settings were invalid and were backed up as config.toml.broken. The app is starting with default settings.";
 
-/// The credential store entry `name` (see `ProviderMode::key_name`). The DeepL entry is
-/// the one keyring 3 wrote: both stores keep its naming and encoding.
-pub fn key_entry(name: &str) -> Result<keyring_core::Entry> {
+const KEY_SERVICE: &str = "dev.local.open-translate";
+/// The name keys were saved under before the app was renamed.
+const OLD_KEY_SERVICE: &str = "dev.local.deepl-client";
+
+fn connect_key_store() -> Result<()> {
     // Connected on first use, so a missing key store fails this call instead of the start.
     if keyring_core::get_default_store().is_none() {
         #[cfg(target_os = "windows")]
@@ -342,12 +361,69 @@ pub fn key_entry(name: &str) -> Result<keyring_core::Entry> {
         let store = dbus_secret_service_keyring_store::Store::new()?;
         keyring_core::set_default_store(store);
     }
-    Ok(keyring_core::Entry::new("dev.local.deepl-client", name)?)
+    Ok(())
+}
+
+/// The credential store entry `name` (see `ProviderMode::key_name`), with the key saved
+/// under the old app name copied into it first when it has none.
+pub fn key_entry(name: &str) -> Result<keyring_core::Entry> {
+    connect_key_store()?;
+    let entry = keyring_core::Entry::new(KEY_SERVICE, name)?;
+    if matches!(entry.get_password(), Err(keyring_core::Error::NoEntry))
+        && let Ok(key) = keyring_core::Entry::new(OLD_KEY_SERVICE, name)?.get_password()
+    {
+        entry.set_password(&key)?;
+    }
+    Ok(entry)
+}
+
+/// Deletes the key `name`, also under the old app name, or it would be copied again.
+pub fn delete_key(name: &str) -> Result<()> {
+    connect_key_store()?;
+    for service in [OLD_KEY_SERVICE, KEY_SERVICE] {
+        match keyring_core::Entry::new(service, name)?.delete_credential() {
+            Ok(()) | Err(keyring_core::Error::NoEntry) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn settings_and_history_of_the_old_app_name_are_copied_once() {
+        let root = tempfile::tempdir().unwrap();
+        let at = |dir: &str| Storage {
+            config: root.path().join(dir).join("config.toml"),
+            history: root.path().join(dir).join("history.json"),
+        };
+        let (old, new) = (at("old"), at("new"));
+        new.adopt(&old).unwrap();
+        assert!(!new.config.exists() && !new.history.exists());
+        atomic_write(&old.config, b"theme = \"dark\"").unwrap();
+        atomic_write(&old.history, b"[1]").unwrap();
+        new.adopt(&old).unwrap();
+        assert_eq!(new.load_config().unwrap().theme, "dark");
+        assert_eq!(std::fs::read(&new.history).unwrap(), b"[1]");
+        // Later changes are kept, and the old files stay for the old app.
+        atomic_write(&new.history, b"[2]").unwrap();
+        new.adopt(&old).unwrap();
+        assert_eq!(std::fs::read(&new.history).unwrap(), b"[2]");
+        assert!(old.config.exists() && old.history.exists());
+    }
+    #[test]
+    fn keys_of_the_old_app_name_are_copied_and_stay_deleted() {
+        keyring_core::set_default_store(keyring_core::mock::Store::new().unwrap());
+        let old = keyring_core::Entry::new(OLD_KEY_SERVICE, "k").unwrap();
+        old.set_password("secret").unwrap();
+        assert_eq!(key_entry("k").unwrap().get_password().unwrap(), "secret");
+        assert_eq!(old.get_password().unwrap(), "secret");
+        delete_key("k").unwrap();
+        assert!(key_entry("k").unwrap().get_password().is_err());
+        delete_key("k").unwrap();
+    }
     #[test]
     fn write_and_documents_follow_the_text_service_where_it_can_do_them() {
         let with = |provider| Config {

@@ -1,6 +1,8 @@
-# DeepL Client
+# Open Translate
 
-Independent desktop translation client for **Windows x64** and **Linux x64**, built with Rust and Tauri 2. The interface supports English, German, Czech, French, Japanese and Italian. This project is not affiliated with or endorsed by DeepL or Microsoft.
+Independent desktop translation client for **Windows x64** and **Linux x64**, built with Rust and Tauri 2. The interface supports English, German, Czech, French, Japanese and Italian. This project is not affiliated with or endorsed by DeepL, Google or Microsoft.
+
+It was called DeepL Client up to version 0.1.51 ([old repository](https://github.com/SebastianK90/DeepL-Client)); settings, history and API keys of that version are copied on the first start.
 
 ## Features
 
@@ -15,7 +17,7 @@ Independent desktop translation client for **Windows x64** and **Linux x64**, bu
 
 ## Getting started
 
-Download the Windows EXE or Linux AppImage from [Releases](https://github.com/SebastianK90/DeepL-Client/releases), or build from source using the [Windows and Linux instructions](docs/BUILD.md). Windows builds use MSVC and embed the WebView2 loader and C runtime; the **Microsoft Edge WebView2 Runtime** must still be installed on the system.
+Download the Windows EXE or Linux AppImage from [Releases](https://github.com/SebastianK90/open-translate/releases), or build from source using the [Windows and Linux instructions](docs/BUILD.md). Windows builds use MSVC and embed the WebView2 loader and C runtime; the **Microsoft Edge WebView2 Runtime** must still be installed on the system.
 
 **The app starts in the tray by default.** Open the main window from the tray menu. Disable **Start in tray** in Settings to show the main window on future launches. The preference takes effect on the next application start.
 
@@ -33,7 +35,7 @@ Text translation, Write and documents each have their own service setting:
 
 Google prices Cloud Translation by character; at the time of writing the first 500,000 characters per month are free (see [Cloud Translation pricing](https://cloud.google.com/translate/pricing)). Gemini translates and rewrites by instruction: the model name is a setting (default `gemini-3.5-flash-lite`), free-tier limits are low, and an AI model can occasionally change meaning. Google's terms for unpaid Gemini use differ by region; check them before using it for others. Azure Translator's free tier F0 includes 2 million characters per month at the time of writing (see [Azure Translator pricing](https://azure.microsoft.com/en-us/pricing/details/translator/)); with a European region other than Switzerland the app uses Microsoft's European endpoint. Each key is stored separately in the operating system's credential store.
 
-To see what a service answered, start the app from a terminal with `DEEPL_CLIENT_DEBUG=1`: each response's status and first 4,000 characters are printed there. Responses contain the translated text but never the key.
+To see what a service answered, start the app from a terminal with `OPEN_TRANSLATE_DEBUG=1`: each response's status and first 4,000 characters are printed there. Responses contain the translated text but never the key.
 
 Quick Assist shortcuts:
 

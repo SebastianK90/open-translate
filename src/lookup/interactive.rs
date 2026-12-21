@@ -163,7 +163,7 @@ impl InteractiveClient {
                 .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(Duration::from_secs(10))
                 .timeout(Duration::from_secs(20))
-                .user_agent(concat!("DeepLClient/", env!("CARGO_PKG_VERSION")))
+                .user_agent(concat!("OpenTranslate/", env!("CARGO_PKG_VERSION")))
                 .build()?,
             state: Mutex::new(ClientState::default()),
             epoch: std::sync::Mutex::new(Epoch::default()),

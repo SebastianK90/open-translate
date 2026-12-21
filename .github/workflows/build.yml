@@ -35,19 +35,19 @@ jobs:
       - run: node scripts/check-i18n.mjs
       - run: cargo build --release --locked --target x86_64-pc-windows-msvc
       - name: Reject sidecar loader or CRT dependencies
-        run: node scripts/verify-windows-exe.cjs target/x86_64-pc-windows-msvc/release/deepl-client.exe
+        run: node scripts/verify-windows-exe.cjs target/x86_64-pc-windows-msvc/release/open-translate.exe
       - name: Verify embedded PDF engine from an isolated EXE-only folder
         shell: pwsh
         run: |
-          $isolated = Join-Path $env:RUNNER_TEMP ('deepl-single-exe-' + [guid]::NewGuid())
+          $isolated = Join-Path $env:RUNNER_TEMP ('open-translate-single-exe-' + [guid]::NewGuid())
           New-Item -ItemType Directory -Path $isolated | Out-Null
-          Copy-Item -LiteralPath target/x86_64-pc-windows-msvc/release/deepl-client.exe -Destination $isolated
+          Copy-Item -LiteralPath target/x86_64-pc-windows-msvc/release/open-translate.exe -Destination $isolated
           Push-Location $isolated
           try {
             foreach ($mode in @('--verify-pdf-engine', '--verify-pdf-worker', '--verify-export-origin')) {
               $stdout = Join-Path $isolated ($mode.TrimStart('-') + '.stdout.log')
               $stderr = Join-Path $isolated ($mode.TrimStart('-') + '.stderr.log')
-              $process = Start-Process -FilePath (Join-Path $isolated 'deepl-client.exe') -ArgumentList $mode -WorkingDirectory $isolated -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru
+              $process = Start-Process -FilePath (Join-Path $isolated 'open-translate.exe') -ArgumentList $mode -WorkingDirectory $isolated -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru
               Get-Content -LiteralPath $stdout
               Get-Content -LiteralPath $stderr
               if ($process.ExitCode -ne 0) { throw "Self-test failed: $mode (exit $($process.ExitCode))" }
@@ -55,8 +55,8 @@ jobs:
           } finally { Pop-Location }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: DeepL-Client-Windows
-          path: target/x86_64-pc-windows-msvc/release/deepl-client.exe
+          name: Open-Translate-Windows
+          path: target/x86_64-pc-windows-msvc/release/open-translate.exe
           if-no-files-found: error
   # Linux runs as two jobs side by side: the checks, and the release binary with its
   # AppImage. One after the other they took over twenty minutes.
@@ -132,8 +132,8 @@ jobs:
         run: |
           mkdir -p .tools
           cargo build --release --locked
-          target/release/deepl-client --verify-pdf-engine
-          target/release/deepl-client --verify-pdf-worker
+          target/release/open-translate --verify-pdf-engine
+          target/release/open-translate --verify-pdf-worker
       - name: Install Tauri packager
         run: |
           cargo install tauri-cli --version '=2.13.1' --locked --root .tools/tauri-cli
@@ -142,6 +142,6 @@ jobs:
         run: bash scripts/build-appimage.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: DeepL-Client-Linux-AppImage
+          name: Open-Translate-Linux-AppImage
           path: target/release/bundle/appimage/*.AppImage
           if-no-files-found: error

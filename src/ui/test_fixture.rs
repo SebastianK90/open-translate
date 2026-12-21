@@ -3,14 +3,14 @@ use tauri::Manager;
 
 pub(super) fn open_quick(app: &tauri::AppHandle) {
     if !super::keep_quick_open_for_test()
-        || std::env::var_os("DEEPL_CLIENT_TEST_DIR").is_none()
-        || std::env::var_os("DEEPL_CLIENT_PLACEMENT_TEST").is_none()
+        || std::env::var_os("OPEN_TRANSLATE_TEST_DIR").is_none()
+        || std::env::var_os("OPEN_TRANSLATE_PLACEMENT_TEST").is_none()
     {
         return;
     }
     reopen(app.clone());
     let app = app.clone();
-    let request = std::path::PathBuf::from(std::env::var_os("DEEPL_CLIENT_TEST_DIR").unwrap())
+    let request = std::path::PathBuf::from(std::env::var_os("OPEN_TRANSLATE_TEST_DIR").unwrap())
         .join("reopen-quick.request");
     let mut last = None;
     gtk::glib::timeout_add_local(std::time::Duration::from_millis(50), move || {

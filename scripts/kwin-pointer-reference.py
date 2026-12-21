@@ -18,28 +18,28 @@ def current_pointer():
     loop = GLib.MainLoop()
     def method(conn, sender, path, interface, name, parameters, invocation):
         if sender != owner:
-            invocation.return_dbus_error('dev.local.DeepLClient.Error', 'Unexpected sender')
+            invocation.return_dbus_error('dev.local.OpenTranslate.Error', 'Unexpected sender')
             return
         report.append(json.loads(parameters.unpack()[0]))
         invocation.return_value(None)
         loop.quit()
     info = Gio.DBusNodeInfo.new_for_xml(
-        '<node><interface name="dev.local.DeepLClient.PointerReference">'
+        '<node><interface name="dev.local.OpenTranslate.PointerReference">'
         '<method name="Report"><arg type="s" direction="in"/></method></interface></node>')
     nonce = uuid.uuid4().hex
-    path = '/dev/local/DeepLClient/PointerReference/p' + nonce
-    name = 'deepl-pointer-reference-' + nonce
+    path = '/dev/local/OpenTranslate/PointerReference/p' + nonce
+    name = 'open-translate-pointer-reference-' + nonce
     registration = connection.register_object(path, info.interfaces[0], method, None, None)
     timer = None
     try:
-        with tempfile.TemporaryDirectory(prefix='deepl-pointer-reference-') as directory:
+        with tempfile.TemporaryDirectory(prefix='open-translate-pointer-reference-') as directory:
             script = Path(directory) / 'pointer.js'
             script.write_text(
                 'const p=workspace.cursorPos;const r={x:p.x,y:p.y,outputs:[]};'
                 'for(const s of workspace.screens)r.outputs.push({name:s.name,x:s.geometry.x,'
                 'y:s.geometry.y,width:s.geometry.width,height:s.geometry.height});callDBus('
                 + ','.join(json.dumps(v) for v in [connection.get_unique_name(), path,
-                    'dev.local.DeepLClient.PointerReference', 'Report']) + ',JSON.stringify(r));')
+                    'dev.local.OpenTranslate.PointerReference', 'Report']) + ',JSON.stringify(r));')
             script_id = call('org.kde.KWin', '/Scripting', 'org.kde.kwin.Scripting',
                              'loadScript', GLib.Variant('(ss)', (str(script), name))).unpack()[0]
             assert script_id >= 0

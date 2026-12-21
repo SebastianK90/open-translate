@@ -58,7 +58,7 @@ pub fn start(app: tauri::AppHandle, ms: u64) {
     let status_app = app.clone();
     std::thread::spawn(move || {
         let instance = unsafe { GetModuleHandleW(std::ptr::null()) };
-        let class = windows_sys::w!("DeepLClientClipboardListener");
+        let class = windows_sys::w!("OpenTranslateClipboardListener");
         let mut description: WNDCLASSW = unsafe { std::mem::zeroed() };
         description.lpfnWndProc = Some(window_proc);
         description.hInstance = instance;
