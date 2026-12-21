@@ -70,6 +70,12 @@ const fs=require('node:fs'),http=require('node:http'),assert=require('node:asser
   assert.match(await page.locator('#char-count').innerText(),/15[.,]000/);
   await page.locator('#app-menu-toggle').click();await page.locator('#settings-open').click();
   assert.equal(await page.locator('#key-service').inputValue(),'gemini');assert.equal(await page.locator('#key-status').innerText(),'✓ Key im Schlüsselspeicher vorhanden.');
+  assert.equal(await page.locator('#azure-settings').isHidden(),true);
+  await page.locator('#document-provider').selectOption('azure');assert.equal(await page.locator('#azure-settings').isVisible(),true);
+  await page.locator('#azure-region').fill('West Europe');await page.locator('#settings-form .primary-button').click();await page.locator('#settings-dialog').waitFor({state:'hidden'});
+  const azureSaved=await page.evaluate(()=>window.testCalls.filter(x=>x.name==='save_settings').at(-1).args.config);
+  assert.deepEqual([azureSaved.document_provider,azureSaved.azure_region],['azure','westeurope']);
+  await page.locator('#app-menu-toggle').click();await page.locator('#settings-open').click();
   for(const id of ['provider','write-provider','document-provider'])await page.locator('#'+id).selectOption('api');
   await page.locator('#settings-form .primary-button').click();await page.locator('#settings-dialog').waitFor({state:'hidden'});await page.locator('#toast').evaluate(el=>el.hidden=true);
   await page.locator('#source-text').fill('Hello');

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- New service: Azure Translator (API 2026-06-06) for text and documents, with its own key in the credential store and a region setting. Resources in European regions other than Switzerland use Microsoft's European endpoint.
+- Documents translated with Azure wait up to two minutes when the free tier's rate limit is reached instead of failing. No new dependencies.
+
 ## 0.1.51 — 2026-12-16
 
 - Gemini and Gemma requests may take up to three minutes instead of 30 seconds; larger models such as Gemma 4 31B often need longer than 30 seconds on the free tier.

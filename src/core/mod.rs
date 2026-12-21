@@ -52,11 +52,11 @@ impl TranslationRequest {
     }
     /// The limit of the selected service: the web backend sends long texts as
     /// 1,500-character pieces, up to 15,000 in total, and Gemini gets one prompt of up
-    /// to 15,000; the DeepL API accepts up to 128 KiB; Google Cloud Translation gets
-    /// pieces of 5,000 characters.
+    /// to 15,000; the DeepL API accepts up to 128 KiB; Google Cloud Translation and
+    /// Azure get pieces of 5,000 characters.
     pub fn validate_for(&self, provider: config::ProviderMode) -> Result<(), String> {
         use config::ProviderMode::*;
-        if provider == Google {
+        if matches!(provider, Google | Azure) {
             return Ok(());
         }
         if matches!(provider, Web | Gemini) {

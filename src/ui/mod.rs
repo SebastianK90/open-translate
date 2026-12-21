@@ -192,12 +192,7 @@ async fn process_text(
         WorkMode::Write => config.write_service(),
     };
     request.validate_for(mode_service)?;
-    let service = Service::new(
-        mode_service,
-        &state.web,
-        &state.api_client,
-        &config.gemini_model,
-    );
+    let service = Service::new(mode_service, &state.web, &state.api_client, &config);
     let provider = service.get();
     let mut result = match mode {
         WorkMode::Translate => provider.translate(&request).await,
@@ -522,10 +517,11 @@ async fn replace_selection(
     result
 }
 
-const KEY_SERVICES: [ProviderMode; 3] = [
+const KEY_SERVICES: [ProviderMode; 4] = [
     ProviderMode::Api,
     ProviderMode::Google,
     ProviderMode::Gemini,
+    ProviderMode::Azure,
 ];
 /// The credential store entry of a service with a key; DeepL when none is named.
 fn key_name(service: Option<ProviderMode>) -> Result<&'static str, String> {
@@ -979,6 +975,7 @@ fn update_tray(app: &tauri::AppHandle, mode: ProviderMode) {
             ProviderMode::Web => tray_words(&language)[3],
             ProviderMode::Google => "Google Cloud Translation",
             ProviderMode::Gemini => "Google Gemini",
+            ProviderMode::Azure => "Azure Translator",
         };
         let version = env!("CARGO_PKG_VERSION");
         // The Linux tray (StatusNotifierItem) shows the title in bold above the tooltip.
@@ -993,7 +990,9 @@ fn update_tray(app: &tauri::AppHandle, mode: ProviderMode) {
         let color = match mode {
             ProviderMode::Api => [42, 137, 130, 255],
             ProviderMode::Web => [204, 146, 65, 255],
-            ProviderMode::Google | ProviderMode::Gemini => [66, 118, 214, 255],
+            ProviderMode::Google | ProviderMode::Gemini | ProviderMode::Azure => {
+                [66, 118, 214, 255]
+            }
         };
         let _ = tray.set_icon(Some(tauri::image::Image::new_owned(
             tray_pixels(color),

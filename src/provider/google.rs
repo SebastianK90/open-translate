@@ -1,5 +1,7 @@
 //! Google Cloud Translation, Basic edition (v2), with an API key.
-use super::{ProviderError, TranslationProvider, body, read_key, send_retrying, web::chunks};
+use super::{
+    ProviderError, TranslationProvider, batches, body, join, read_key, send_retrying, web::chunks,
+};
 use crate::core::{Translation, TranslationRequest, config::ProviderMode};
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -74,39 +76,6 @@ struct Item {
     detected_source_language: String,
 }
 
-/// Groups of piece indices that fit one request each.
-fn batches(pieces: &[&str]) -> Vec<std::ops::Range<usize>> {
-    let mut out = Vec::new();
-    let mut start = 0;
-    while start < pieces.len() {
-        let (mut end, mut size) = (start, 0);
-        while end < pieces.len()
-            && end - start < MAX_TEXTS
-            && (end == start || size + pieces[end].len() <= MAX_BYTES)
-        {
-            size += pieces[end].len();
-            end += 1;
-        }
-        out.push(start..end);
-        start = end;
-    }
-    out
-}
-
-/// The translated pieces put back together, each followed by its original whitespace.
-fn join(split: &[Vec<(&str, &str)>], translated: Vec<String>) -> Vec<String> {
-    let mut translated = translated.into_iter();
-    split
-        .iter()
-        .map(|parts| {
-            parts
-                .iter()
-                .map(|(_, gap)| translated.next().unwrap_or_default() + gap)
-                .collect()
-        })
-        .collect()
-}
-
 impl GoogleProvider {
     /// Translates `texts` in order and returns the language detected in the first one.
     /// Long texts go out as pieces and are joined again with their whitespace.
@@ -120,7 +89,7 @@ impl GoogleProvider {
         let pieces: Vec<&str> = split.iter().flatten().map(|(piece, _)| *piece).collect();
         let mut translated = Vec::with_capacity(pieces.len());
         let mut detected = String::new();
-        for range in batches(&pieces) {
+        for range in batches(&pieces, MAX_TEXTS, MAX_BYTES) {
             let mut payload = json!({
                 "q": &pieces[range.clone()],
                 "target": google_code(&request.target),
@@ -217,11 +186,14 @@ mod tests {
     #[test]
     fn requests_stay_within_google_limits() {
         let many = vec!["x"; 300];
-        assert_eq!(batches(&many), [0..128, 128..256, 256..300]);
+        assert_eq!(
+            batches(&many, MAX_TEXTS, MAX_BYTES),
+            [0..128, 128..256, 256..300]
+        );
         let large = vec!["y".repeat(25_000).leak() as &str; 5];
-        assert_eq!(batches(&large), [0..2, 2..4, 4..5]);
+        assert_eq!(batches(&large, MAX_TEXTS, MAX_BYTES), [0..2, 2..4, 4..5]);
         let huge = ["z".repeat(80_000).leak() as &str];
-        assert_eq!(batches(&huge).len(), 1);
+        assert_eq!(batches(&huge, MAX_TEXTS, MAX_BYTES).len(), 1);
     }
     #[test]
     fn google_errors_get_clear_messages_without_server_text() {

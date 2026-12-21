@@ -18,6 +18,8 @@ pub enum ProviderMode {
     Google,
     /// Google Gemini through an AI Studio key: text translation and Write, no documents.
     Gemini,
+    /// Azure Translator with a resource key.
+    Azure,
 }
 impl ProviderMode {
     /// The entry in the credential store, for services that need a key.
@@ -27,6 +29,7 @@ impl ProviderMode {
             Self::Web => None,
             Self::Google => Some("google-cloud-api-key"),
             Self::Gemini => Some("gemini-api-key"),
+            Self::Azure => Some("azure-translator-key"),
         }
     }
 }
@@ -102,6 +105,8 @@ pub struct Config {
     pub write_provider: Option<ProviderMode>,
     pub document_provider: Option<ProviderMode>,
     pub gemini_model: String,
+    /// Region of the Azure Translator resource, such as "westeurope"; empty for a global one.
+    pub azure_region: String,
     pub source: String,
     pub target: String,
     pub theme: String,
@@ -127,6 +132,7 @@ impl Default for Config {
             write_provider: None,
             document_provider: None,
             gemini_model: DEFAULT_GEMINI_MODEL.into(),
+            azure_region: String::new(),
             source: "AUTO".into(),
             target: "DE".into(),
             theme: "light".into(),
@@ -161,7 +167,7 @@ fn selected_style<'de, D: serde::Deserializer<'de>>(
     })
 }
 impl Config {
-    /// Write runs on DeepL or Gemini; Google Cloud Translation has no Write.
+    /// Write runs on DeepL or Gemini; Google Cloud Translation and Azure have no Write.
     pub fn write_service(&self) -> ProviderMode {
         self.write_provider.unwrap_or(match self.provider {
             ProviderMode::Web => ProviderMode::Web,
@@ -169,11 +175,12 @@ impl Config {
             _ => ProviderMode::Api,
         })
     }
-    /// Documents need one result per text section: DeepL or Google Cloud Translation.
+    /// Documents need one result per text section, which Gemini does not guarantee.
     pub fn document_service(&self) -> ProviderMode {
         self.document_provider.unwrap_or(match self.provider {
             ProviderMode::Web => ProviderMode::Web,
             ProviderMode::Google => ProviderMode::Google,
+            ProviderMode::Azure => ProviderMode::Azure,
             _ => ProviderMode::Api,
         })
     }
@@ -212,6 +219,19 @@ impl Config {
         anyhow::ensure!(
             self.write_provider != Some(ProviderMode::Google),
             "Google Cloud Translation cannot be used for Write."
+        );
+        anyhow::ensure!(
+            self.write_provider != Some(ProviderMode::Azure),
+            "Azure Translator cannot be used for Write."
+        );
+        // Goes into a request header.
+        anyhow::ensure!(
+            self.azure_region.len() <= 40
+                && self
+                    .azure_region
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()),
+            "Invalid Azure region."
         );
         anyhow::ensure!(
             self.document_provider != Some(ProviderMode::Gemini),
@@ -340,6 +360,7 @@ mod tests {
         assert_eq!(services(&with(Web)), (Web, Web));
         assert_eq!(services(&with(Google)), (Api, Google));
         assert_eq!(services(&with(Gemini)), (Gemini, Api));
+        assert_eq!(services(&with(Azure)), (Api, Azure));
         let chosen = Config {
             write_provider: Some(Web),
             document_provider: Some(Google),
@@ -354,6 +375,14 @@ mod tests {
             },
             Config {
                 document_provider: Some(Gemini),
+                ..Config::default()
+            },
+            Config {
+                write_provider: Some(Azure),
+                ..Config::default()
+            },
+            Config {
+                azure_region: "West Europe".into(),
                 ..Config::default()
             },
             Config {

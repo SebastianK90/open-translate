@@ -1,4 +1,5 @@
 pub mod api;
+pub mod azure;
 pub mod gemini;
 pub mod google;
 pub mod web;
@@ -73,7 +74,7 @@ impl Service<'_> {
         mode: crate::core::config::ProviderMode,
         web: &'a web::WebProvider,
         client: &Client,
-        gemini_model: &str,
+        config: &crate::core::config::Config,
     ) -> Service<'a> {
         use crate::core::config::ProviderMode::*;
         let client = client.clone();
@@ -83,7 +84,11 @@ impl Service<'_> {
             Google => Service::Other(Box::new(google::GoogleProvider { client })),
             Gemini => Service::Other(Box::new(gemini::GeminiProvider {
                 client,
-                model: gemini_model.to_owned(),
+                model: config.gemini_model.clone(),
+            })),
+            Azure => Service::Other(Box::new(azure::AzureProvider {
+                client,
+                region: config.azure_region.clone(),
             })),
         }
     }
@@ -93,6 +98,39 @@ impl Service<'_> {
             Self::Other(provider) => provider.as_ref(),
         }
     }
+}
+
+/// Groups of piece indices that fit one request each.
+fn batches(pieces: &[&str], max_texts: usize, max_bytes: usize) -> Vec<std::ops::Range<usize>> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    while start < pieces.len() {
+        let (mut end, mut size) = (start, 0);
+        while end < pieces.len()
+            && end - start < max_texts
+            && (end == start || size + pieces[end].len() <= max_bytes)
+        {
+            size += pieces[end].len();
+            end += 1;
+        }
+        out.push(start..end);
+        start = end;
+    }
+    out
+}
+
+/// The translated pieces put back together, each followed by its original whitespace.
+fn join(split: &[Vec<(&str, &str)>], translated: Vec<String>) -> Vec<String> {
+    let mut translated = translated.into_iter();
+    split
+        .iter()
+        .map(|parts| {
+            parts
+                .iter()
+                .map(|(_, gap)| translated.next().unwrap_or_default() + gap)
+                .collect()
+        })
+        .collect()
 }
 
 pub fn client(web: bool) -> Result<Client, ProviderError> {
@@ -261,7 +299,7 @@ async fn decode_items(
 mod tests {
     use super::*;
     /// A local server answering each connection with the next status in `statuses`.
-    fn server(
+    pub(super) fn server(
         statuses: &'static [u16],
     ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
         use std::io::{Read, Write};

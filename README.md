@@ -4,7 +4,7 @@ Independent desktop translation client for **Windows x64** and **Linux x64**, bu
 
 ## Features
 
-- Translation through the DeepL API (any plan; the key selects the free or paid server), an experimental DeepL web provider, Google Cloud Translation (Basic) or Google Gemini.
+- Translation through the DeepL API (any plan; the key selects the free or paid server), an experimental DeepL web provider, Google Cloud Translation (Basic), Google Gemini or Azure Translator.
 - Write mode through DeepL or Gemini, contextual alternatives and dictionary lookup.
 - Resizable Quick Assist with a searchable language menu, copy and edit actions.
 - Local image OCR, screenshot area selection and file drag and drop.
@@ -29,8 +29,9 @@ Text translation, Write and documents each have their own service setting:
 | DeepL web (experimental) | yes | yes | yes | none |
 | Google Cloud Translation (Basic, v2) | yes | no | yes | Google Cloud API key with the Cloud Translation API enabled |
 | Google Gemini | yes, up to 15,000 characters | yes | no | Google AI Studio API key |
+| Azure Translator | yes | no | yes | Key of a Translator resource, plus its region unless it is global |
 
-Google prices Cloud Translation by character; at the time of writing the first 500,000 characters per month are free (see [Cloud Translation pricing](https://cloud.google.com/translate/pricing)). Gemini translates and rewrites by instruction: the model name is a setting (default `gemini-3.5-flash-lite`), free-tier limits are low, and an AI model can occasionally change meaning. Google's terms for unpaid Gemini use differ by region; check them before using it for others. Each key is stored separately in the operating system's credential store.
+Google prices Cloud Translation by character; at the time of writing the first 500,000 characters per month are free (see [Cloud Translation pricing](https://cloud.google.com/translate/pricing)). Gemini translates and rewrites by instruction: the model name is a setting (default `gemini-3.5-flash-lite`), free-tier limits are low, and an AI model can occasionally change meaning. Google's terms for unpaid Gemini use differ by region; check them before using it for others. Azure Translator's free tier F0 includes 2 million characters per month at the time of writing (see [Azure Translator pricing](https://azure.microsoft.com/en-us/pricing/details/translator/)); with a European region other than Switzerland the app uses Microsoft's European endpoint. Each key is stored separately in the operating system's credential store.
 
 To see what a service answered, start the app from a terminal with `DEEPL_CLIENT_DEBUG=1`: each response's status and first 4,000 characters are printed there. Responses contain the translated text but never the key.
 

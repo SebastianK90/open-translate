@@ -323,7 +323,7 @@ pub async fn translate_document(
             config.document_service(),
             &state.web,
             &state.api_client,
-            &config.gemini_model,
+            &config,
         );
         let provider = service.get();
         let template = TranslationRequest {
