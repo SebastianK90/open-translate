@@ -1,3 +1,5 @@
+<img src="assets/icon.png" alt="" width="96">
+
 # Open Translate
 
 Independent desktop translation client for **Windows x64** and **Linux x64**, built with Rust and Tauri 2. The interface supports English, German, Czech, French, Japanese and Italian. This project is not affiliated with or endorsed by DeepL, Google or Microsoft.
@@ -46,7 +48,7 @@ Quick Assist shortcuts:
 
 Click the field in Settings and press the combination: Super with any key, Ctrl or Alt with a function key, or two modifiers with a letter, digit or Space. It applies as soon as you save. The status line at the bottom of the main window shows the active shortcut, or why it is not available.
 
-- **GNOME and KDE under Wayland** ask you once to allow the shortcut, and again when you change it. They only accept apps with a menu entry, so the app creates `~/.local/share/applications/dev.local.open-translate.desktop` and keeps it pointed at the AppImage. An entry you wrote yourself is left alone.
+- **GNOME and KDE under Wayland** ask you once to allow the shortcut, and again when you change it. They only accept apps with a menu entry, so the app creates `~/.local/share/applications/dev.local.open-translate.desktop` with its icon and keeps it pointed at the AppImage. An entry you wrote yourself is left alone.
 - **Other Wayland desktops**, such as Cinnamon's optional Wayland session, may offer apps no global shortcuts. The app says so; sign in to the X11 session there.
 - **Linux** reads the selection itself (PRIMARY); a missing selection produces a message. **Windows** has no such buffer: the app lets the program in front copy the selection, which replaces the clipboard contents.
 - On Windows, Ctrl+Alt is the same as AltGr. With a German keyboard, avoid combinations that type a character, such as Ctrl+Alt+E (€) or Ctrl+Alt+Q (@).

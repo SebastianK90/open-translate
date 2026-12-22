@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.1.54 — 2026-12-22
+
+- New logo for the app, the Windows program file and the AppImage.
+- Linux under Wayland: the menu entry shows the logo instead of a generic dictionary icon, and GNOME's dock assigns the window to it.
+
 ## 0.1.53 — 2026-12-21
 
 - New setting **Shortcut for selected text**: click the field and press a key combination. It applies without a restart on Windows, KDE Plasma, GNOME 48+ and X11 desktops such as Cinnamon. Linux starts with Ctrl+Alt+O (KDE before: Ctrl+Alt+D, which GNOME uses for the desktop); Windows starts without one, Ctrl+C+C stays.

@@ -8,7 +8,7 @@ The root MIT license covers original project code. It does not replace the licen
 | --- | --- |
 | Modified `msedge-tts` 0.4.1 | [Upstream](https://github.com/hs-CN/msedge-tts); MIT text retained in [vendor/msedge-tts/LICENSE](../vendor/msedge-tts/LICENSE). Metadata also offers Apache-2.0. See [local patches](../vendor/msedge-tts/PATCHES.md). |
 | DejaVu Sans subset in the synthetic CID PDF fixture | [Original font license](../tests/fixtures/DEJAVU-LICENSE), with Bitstream Vera/Arev notices and public-domain DejaVu changes. |
-| Application icon | "DS" logo supplied by the project owner, cut out onto a transparent background. `assets/icon.ico` contains 16–256 px sizes for Windows; `assets/icon.png` (256 px) is used for the AppImage. |
+| Application icon | Speech bubbles and globe, supplied by the project owner. `assets/icon.ico` contains 16–256 px sizes for Windows; `assets/icon.png` (256 px) is used for the AppImage. |
 
 Only synthetic PDFs are included. No private receipts, screenshots of private sessions, proprietary application binaries, decompiled application source or historical reconstruction excerpts are part of the source export.
 
