@@ -26,7 +26,7 @@ export const messages = [
 ['Kein Tastenkürzel','No shortcut','Žádná zkratka','Aucun raccourci','ショートカットなし','Nessuna scorciatoia'],
 ['Entfernen','Remove','Odebrat','Supprimer','削除','Rimuovi'],
 ['Beenden','Quit','Ukončit','Quitter','終了','Esci'],
-['Ins Feld klicken und die Kombination drücken, z. B. Strg+Alt+O. Übersetzt den markierten Text und gilt sofort nach dem Übernehmen.','Click the field and press the combination, for example Ctrl+Alt+O. Translates the selected text and applies as soon as you save.','Klikněte do pole a stiskněte kombinaci, např. Ctrl+Alt+O. Přeloží označený text a platí hned po uložení.','Cliquez dans le champ et appuyez sur la combinaison, par exemple Ctrl+Alt+O. Traduit le texte sélectionné et s’applique dès l’enregistrement.','欄をクリックして、Ctrl+Alt+O などの組み合わせを押します。選択したテキストを翻訳し、保存するとすぐに有効になります。','Fai clic nel campo e premi la combinazione, ad esempio Ctrl+Alt+O. Traduce il testo selezionato e vale subito dopo il salvataggio.'],
+['Ins Feld klicken und die Kombination drücken, z. B. Strg+Alt+D. Übersetzt den markierten Text und gilt sofort nach dem Übernehmen.','Click the field and press the combination, for example Ctrl+Alt+D. Translates the selected text and applies as soon as you save.','Klikněte do pole a stiskněte kombinaci, např. Ctrl+Alt+D. Přeloží označený text a platí hned po uložení.','Cliquez dans le champ et appuyez sur la combinaison, par exemple Ctrl+Alt+D. Traduit le texte sélectionné et s’applique dès l’enregistrement.','欄をクリックして、Ctrl+Alt+D などの組み合わせを押します。選択したテキストを翻訳し、保存するとすぐに有効になります。','Fai clic nel campo e premi la combinazione, ad esempio Ctrl+Alt+D. Traduce il testo selezionato e vale subito dopo il salvataggio.'],
 ['Bitte zwei Zusatztasten verwenden, z. B. Strg+Alt oder Alt+Umschalt.','Use two modifier keys, for example Ctrl+Alt or Alt+Shift.','Použijte dvě modifikační klávesy, např. Ctrl+Alt nebo Alt+Shift.','Utilisez deux touches de modification, par exemple Ctrl+Alt ou Alt+Maj.','Ctrl+Alt や Alt+Shift など、修飾キーを 2 つ使ってください。','Usa due tasti modificatori, ad esempio Ctrl+Alt o Alt+Maiusc.'],
 ['Tastenkürzel aktiv','Shortcut active','Zkratka aktivní','Raccourci actif','ショートカット有効','Scorciatoia attiva'],
 ['Tastenkürzel nicht verfügbar','Shortcut unavailable','Zkratka není dostupná','Raccourci indisponible','ショートカットを利用できません','Scorciatoia non disponibile'],
@@ -218,8 +218,6 @@ export const messages = [
 ['zum Übersetzen','to translate','pro překlad','pour traduire','で翻訳','per tradurre'],
 ['Verlauf bleibt auf diesem Gerät.','History stays on this device.','Historie zůstává v tomto zařízení.','L’historique reste sur cet appareil.','履歴はこの端末に保存されます。','La cronologia resta su questo dispositivo.'],
 ['Verlauf ist ausgeschaltet.','History is turned off.','Historie je vypnutá.','L’historique est désactivé.','履歴は無効です。','La cronologia è disattivata.'],
-['Zuletzt bearbeitet','Recently edited','Naposledy upraveno','Modifications récentes','最近の編集','Modifiche recenti'],
-['Verlauf öffnen','Open history','Otevřít historii','Ouvrir l’historique','履歴を開く','Apri cronologia'],
 ['DEINE WORTE, GUT AUFGEHOBEN.','YOUR WORDS, KEPT CLOSE.','VAŠE SLOVA V BEZPEČÍ.','VOS MOTS, BIEN GARDÉS.','あなたの言葉を、大切に。','LE TUE PAROLE, AL SICURO.'],
 ['← Zurück zum Editor','← Back to editor','← Zpět do editoru','← Retour à l’éditeur','← 編集画面に戻る','← Torna all’editor'],
 ['Verlauf löschen','Clear history','Vymazat historii','Effacer l’historique','履歴を削除','Cancella cronologia'],
@@ -315,8 +313,6 @@ export const messages = [
 ['Übersetzung öffnen','Open text','Otevřít text','Ouvrir le texte','テキストを開く','Apri testo'],
 ['Favorit entfernen','Remove favorite','Odebrat z oblíbených','Retirer des favoris','お気に入りから削除','Rimuovi dai preferiti'],
 ['Als Favorit speichern','Add to favorites','Přidat do oblíbených','Ajouter aux favoris','お気に入りに追加','Aggiungi ai preferiti'],
-['Ein guter Anfang wartet auf dich.','A fresh start awaits.','Začněte s čistým štítem.','Un nouveau départ vous attend.','ここから始めましょう。','Un nuovo inizio ti aspetta.'],
-['Deine letzten Übersetzungen erscheinen hier.','Your recent texts will appear here.','Zde se zobrazí vaše poslední texty.','Vos textes récents apparaîtront ici.','最近のテキストがここに表示されます。','I testi recenti appariranno qui.'],
 ['Keine passenden Übersetzungen.','No matching texts.','Žádné odpovídající texty.','Aucun texte correspondant.','該当するテキストはありません。','Nessun testo corrispondente.'],
 ['Noch keine Favoriten.','No favorites yet.','Zatím žádné oblíbené.','Aucun favori pour le moment.','お気に入りはまだありません。','Ancora nessun preferito.'],
 ['Dein Verlauf ist noch leer.','Your history is empty.','Vaše historie je zatím prázdná.','Votre historique est encore vide.','履歴はまだありません。','La cronologia è ancora vuota.'],
@@ -530,6 +526,13 @@ const columns={de:0,en:1,cs:2,fr:3,ja:4,it:5};
 const dictionary=new Map(messages.map(row=>[row[0],row]));
 let language='de';
 export const currentLocale=()=>language;
+// Creating Intl objects is slow, and lists need the same ones for every entry.
+const intlObjects=new Map();
+export function intl(type,locale,options) {
+  const key=type+locale+JSON.stringify(options);
+  if(!intlObjects.has(key))intlObjects.set(key,new Intl[type](locale,options));
+  return intlObjects.get(key);
+}
 export function t(source,params={}) {
   const row=dictionary.get(source);let text=row?row[columns[language]]:source;
   return String(text).replace(/\{(\w+)\}/g,(m,key)=>params[key]===undefined?m:String(params[key]));

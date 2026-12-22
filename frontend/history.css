@@ -11,7 +11,7 @@ html[data-theme=light] .history-active #history-view{--ink:#2b2b2b;--muted:#777;
 #clear-history{display:flex;align-items:center;gap:9px;margin-left:auto;white-space:nowrap;padding:6px 0;font-size:14px;color:var(--ink);background:transparent;border:0}
 #clear-history svg,.history-delete svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 #history-list{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px;overflow:auto;padding:0 24px 12px 20px;scrollbar-gutter:stable}
-#history-list .history-card{position:relative;flex-shrink:0;padding:0;border-radius:4px;overflow:hidden;background:var(--surface);box-shadow:none}
+#history-list .history-card{content-visibility:auto;contain-intrinsic-size:auto 110px;position:relative;flex-shrink:0;padding:0;border-radius:4px;overflow:hidden;background:var(--surface);box-shadow:none}
 #history-list .history-card:hover{background:color-mix(in srgb,var(--surface),var(--ink) 8%);border-color:var(--line)}
 #history-list .history-open{display:block;max-width:none;width:100%;padding:26px 24px 16px;text-align:left;font-size:14px;color:var(--ink);border:0;background:transparent}
 #history-list .history-open:focus-visible{outline:2px solid var(--green);outline-offset:-2px}

@@ -36,7 +36,7 @@ impl ProviderMode {
 /// A fast model for new AI Studio projects; the setting takes any other model name.
 pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.5-flash-lite";
 /// Windows starts without one: Ctrl+C+C is available there.
-pub const DEFAULT_SHORTCUT: &str = if cfg!(windows) { "" } else { "Ctrl+Alt+O" };
+pub const DEFAULT_SHORTCUT: &str = if cfg!(windows) { "" } else { "Ctrl+Alt+D" };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -114,7 +114,7 @@ pub struct Config {
     pub theme: String,
     pub hotkey_ms: u64,
     /// Global shortcut for the selected text, such as "Ctrl+Alt+D"; empty for none.
-    pub shortcut: String,
+    pub selection_shortcut: String,
     pub history_enabled: bool,
     pub start_in_tray: bool,
     pub instance_id: uuid::Uuid,
@@ -141,7 +141,7 @@ impl Default for Config {
             target: "DE".into(),
             theme: "light".into(),
             hotkey_ms: 350,
-            shortcut: DEFAULT_SHORTCUT.into(),
+            selection_shortcut: DEFAULT_SHORTCUT.into(),
             history_enabled: true,
             start_in_tray: true,
             instance_id: uuid::Uuid::new_v4(),
@@ -210,7 +210,8 @@ impl Config {
             "The hotkey window must be between 300 and 400 ms."
         );
         anyhow::ensure!(
-            self.shortcut.is_empty() || crate::hotkey::Shortcut::parse(&self.shortcut).is_some(),
+            self.selection_shortcut.is_empty()
+                || crate::hotkey::Shortcut::parse(&self.selection_shortcut).is_some(),
             "Invalid keyboard shortcut."
         );
         anyhow::ensure!(
@@ -312,7 +313,16 @@ impl Storage {
     pub fn load_config(&self) -> Result<Config> {
         match std::fs::read_to_string(&self.config) {
             Ok(text) => {
-                let config: Config = toml::from_str(&text).context("config.toml is invalid")?;
+                let mut table: toml::Table =
+                    toml::from_str(&text).context("config.toml is invalid")?;
+                // Versions 0.1.53 and 0.1.54 saved their Linux default, Ctrl+Alt+O, under
+                // another name. Only a combination the user chose is kept.
+                if let Some(old) = table.remove("shortcut")
+                    && (cfg!(windows) || old.as_str() != Some("Ctrl+Alt+O"))
+                {
+                    table.insert("selection_shortcut".into(), old);
+                }
+                let config: Config = table.try_into().context("config.toml is invalid")?;
                 config.validate()?;
                 Ok(config)
             }
@@ -487,6 +497,24 @@ mod tests {
         assert_eq!(old.gemini_model, DEFAULT_GEMINI_MODEL);
         let saved: Config = toml::from_str(&toml::to_string(&chosen).unwrap()).unwrap();
         assert_eq!(services(&saved), (Web, Google));
+    }
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_former_default_shortcut_is_replaced_but_a_chosen_one_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Storage {
+            config: dir.path().join("config.toml"),
+            history: dir.path().join("history.json"),
+        };
+        for (saved, expected) in [
+            ("shortcut = 'Ctrl+Alt+O'", "Ctrl+Alt+D"),
+            ("shortcut = 'Super+J'", "Super+J"),
+            ("shortcut = ''", ""),
+            ("selection_shortcut = 'Ctrl+Alt+O'", "Ctrl+Alt+O"),
+        ] {
+            std::fs::write(&store.config, saved).unwrap();
+            assert_eq!(store.load_config().unwrap().selection_shortcut, expected);
+        }
     }
     #[test]
     fn tray_start_defaults_on_for_existing_configs_and_persists_an_opt_out() {

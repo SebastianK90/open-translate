@@ -1,6 +1,10 @@
 //! Select a backend before GTK initialization; keep Wayland portals available.
 use gtk::prelude::*;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    sync::atomic::{AtomicBool, Ordering},
+};
 use tauri::Manager;
 
 /// GNOME shows no tray icons without an extension. The window must then stay reachable.
@@ -9,23 +13,38 @@ pub(super) fn no_tray() -> bool {
     NO_TRAY.load(Ordering::Relaxed)
 }
 /// Follows the desktop's tray service; without one, `start_in_tray` shows the window.
-pub(super) fn watch_tray(app: &tauri::AppHandle, start_in_tray: bool) {
+/// `ready` runs once that is settled: GNOME and KDE ask for permission to use the
+/// shortcut, and a window that opens later would cover the question.
+pub(super) fn watch_tray(
+    app: &tauri::AppHandle,
+    start_in_tray: bool,
+    ready: impl FnOnce() + 'static,
+) {
+    let ready = Rc::new(Cell::new(Some(ready)));
+    let settled = ready.clone();
     gtk::gio::bus_watch_name(
         gtk::gio::BusType::Session,
         "org.kde.StatusNotifierWatcher",
         gtk::gio::BusNameWatcherFlags::NONE,
-        |_, _, _| NO_TRAY.store(false, Ordering::Relaxed),
+        move |_, _, _| {
+            NO_TRAY.store(false, Ordering::Relaxed);
+            if let Some(ready) = settled.take() {
+                ready();
+            }
+        },
         |_, _| NO_TRAY.store(true, Ordering::Relaxed),
     );
-    if start_in_tray {
-        let app = app.clone();
-        // At login, the tray service can start after this app.
-        gtk::glib::timeout_add_seconds_local_once(5, move || {
-            if no_tray() {
-                super::show_main(&app);
-            }
-        });
-    }
+    // At login, the tray service can start after this app.
+    let app = app.clone();
+    let wait = if start_in_tray { 5 } else { 1 };
+    gtk::glib::timeout_add_seconds_local_once(wait, move || {
+        if start_in_tray && no_tray() {
+            super::show_main(&app);
+        }
+        if let Some(ready) = ready.take() {
+            ready();
+        }
+    });
 }
 
 pub(super) fn install_quick_placement(

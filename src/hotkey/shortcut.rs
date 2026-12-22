@@ -62,6 +62,15 @@ impl Shortcut {
         };
         self.join(["CTRL", "ALT", "SHIFT", "LOGO"], &key)
     }
+    /// GTK's notation: <Control><Alt>d.
+    #[cfg(target_os = "linux")]
+    pub fn accelerator(&self) -> String {
+        self.portal_trigger()
+            .replace("CTRL+", "<Control>")
+            .replace("ALT+", "<Alt>")
+            .replace("SHIFT+", "<Shift>")
+            .replace("LOGO+", "<Super>")
+    }
     #[cfg(target_os = "linux")]
     pub fn keysym(&self) -> u32 {
         match self.function_key() {
@@ -146,6 +155,10 @@ mod tests {
             assert_eq!(key("Ctrl+Alt+Super+D").portal_trigger(), "CTRL+ALT+LOGO+d");
             assert_eq!(key("Ctrl+Alt+Space").portal_trigger(), "CTRL+ALT+space");
             assert_eq!(key("Ctrl+F5").portal_trigger(), "CTRL+F5");
+            assert_eq!(
+                key("Ctrl+Alt+Super+D").accelerator(),
+                "<Control><Alt><Super>d"
+            );
         }
     }
 }

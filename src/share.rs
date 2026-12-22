@@ -171,7 +171,7 @@ pub(crate) fn open_external(url: &str) -> Result<()> {
 /// A program of the system, started without the library and plugin paths the AppImage
 /// sets for itself: a system Okular with the bundled liblzma fails to load its plugins.
 #[cfg(target_os = "linux")]
-fn host_command(program: &str) -> std::process::Command {
+pub(crate) fn host_command(program: &str) -> std::process::Command {
     let mut command = std::process::Command::new(program);
     if let Some(appdir) = std::env::var_os("APPDIR") {
         for (key, value) in host_environment(std::path::Path::new(&appdir), std::env::vars_os()) {

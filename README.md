@@ -44,12 +44,13 @@ Quick Assist shortcuts:
 | Desktop | Shortcut and behavior |
 | --- | --- |
 | Windows / Linux X11 (such as Cinnamon on Linux Mint) | Select text, hold Ctrl and press C twice. Uses clipboard text. |
-| All of these, and GNOME 48+ and KDE Plasma under Wayland | Select text and press the shortcut from Settings (**Shortcut for selected text**). Linux starts with **Ctrl+Alt+O**, Windows without one. |
+| All of these, and GNOME 48+, KDE Plasma and Cinnamon 6.8 under Wayland | Select text and press the shortcut from Settings (**Shortcut for selected text**). Linux starts with **Ctrl+Alt+D**, Windows without one. |
 
 Click the field in Settings and press the combination: Super with any key, Ctrl or Alt with a function key, or two modifiers with a letter, digit or Space. It applies as soon as you save. The status line at the bottom of the main window shows the active shortcut, or why it is not available.
 
 - **GNOME and KDE under Wayland** ask you once to allow the shortcut, and again when you change it. They only accept apps with a menu entry, so the app creates `~/.local/share/applications/dev.local.open-translate.desktop` with its icon and keeps it pointed at the AppImage. An entry you wrote yourself is left alone.
-- **Other Wayland desktops**, such as Cinnamon's optional Wayland session, may offer apps no global shortcuts. The app says so; sign in to the X11 session there.
+- **Cinnamon under Wayland** offers apps no shortcuts of their own. The app adds the entry "Translate selected text" to Cinnamon's custom shortcuts instead and removes it when you clear the field.
+- **Other Wayland desktops** may offer no global shortcuts at all. The app says so; use an X11 session there.
 - **Linux** reads the selection itself (PRIMARY); a missing selection produces a message. **Windows** has no such buffer: the app lets the program in front copy the selection, which replaces the clipboard contents.
 - On Windows, Ctrl+Alt is the same as AltGr. With a German keyboard, avoid combinations that type a character, such as Ctrl+Alt+E (€) or Ctrl+Alt+Q (@).
 

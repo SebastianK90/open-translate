@@ -293,7 +293,7 @@ fn save_settings(
         }
     }
     update_tray(&app, config.provider);
-    crate::hotkey::set(&config.shortcut);
+    crate::hotkey::set(&config.selection_shortcut);
     let _ = app.emit("settings-changed", &config);
     Ok(())
 }
@@ -1090,7 +1090,7 @@ pub fn run() -> Result<()> {
     let start_in_tray = config.start_in_tray;
     let loaded_history = history::load_startup(&storage);
     let hotkey_ms = config.hotkey_ms;
-    let shortcut = config.shortcut.clone();
+    let shortcut = config.selection_shortcut.clone();
     let mode = config.provider;
     let state = AppState {
         web: WebProvider::new(config.instance_id)?,
@@ -1250,14 +1250,17 @@ pub fn run() -> Result<()> {
             if let Some(quick) = app.get_webview_window("quick") {
                 linux_backend::install_quick_placement(app.handle(), &quick)?;
             }
-            crate::hotkey::start(app.handle().clone(), hotkey_ms, &shortcut);
+            let handle = app.handle().clone();
+            let start_hotkey = move || crate::hotkey::start(handle, hotkey_ms, &shortcut);
             // The main window is created hidden to avoid flashing before the
             // saved startup preference and tray initialization are applied.
             if !start_in_tray {
                 show_main(app.handle());
             }
             #[cfg(target_os = "linux")]
-            linux_backend::watch_tray(app.handle(), start_in_tray);
+            linux_backend::watch_tray(app.handle(), start_in_tray, start_hotkey);
+            #[cfg(target_os = "windows")]
+            start_hotkey();
             #[cfg(all(target_os = "linux", debug_assertions))]
             test_fixture::open_quick(app.handle());
             Ok(())

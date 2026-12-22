@@ -24,6 +24,12 @@ const fs=require('node:fs'),http=require('node:http'),assert=require('node:asser
   await page.locator('.language-option').click();assert.match(await page.locator('#target-language').innerText(),/Japanisch/);
   await page.locator('#app-menu-toggle').click();await page.locator('#settings-open').click();assert.equal(await page.locator('#settings-dialog').isVisible(),true);
   await page.locator('[data-close="settings-dialog"]').click();
+  // A click on a button must not become a text drag when everything is selected.
+  await page.evaluate(()=>getSelection().selectAllChildren(document.body));
+  const tab=await page.locator('[data-view=files]').boundingBox();await page.mouse.move(tab.x+15,tab.y+15);await page.mouse.down();await page.mouse.move(tab.x+27,tab.y+18,{steps:3});await page.mouse.up();
+  assert.equal(await page.locator('#files-view').isVisible(),true);await page.locator('#main-mode-translate').click();
+  // Tabs must not rebuild the hidden history: with many entries every click became slow.
+  assert.equal(await page.evaluate(async()=>{let changes=0;const observer=new MutationObserver(list=>changes+=list.length);observer.observe(document.querySelector('#history-list'),{childList:true});for(const id of ['images','files'])document.querySelector(`[data-view=${id}]`).click();document.querySelector('#main-mode-translate').click();await new Promise(resolve=>setTimeout(resolve));observer.disconnect();return changes;}),0);
   await page.locator('#app-menu-toggle').click();await page.locator('#theme-toggle').click();await page.locator('#toast').waitFor();await page.locator('#toast').evaluate(el=>el.hidden=true);
   await page.locator('#clear').click();await page.waitForTimeout(250);await page.screenshot({path:'docs/screenshots/dark.png',fullPage:true});
   const darkPalette=await page.evaluate(()=>({background:getComputedStyle(document.body).backgroundColor,ink:getComputedStyle(document.body).color,result:getComputedStyle(document.querySelector('.result-panel')).backgroundColor,line:getComputedStyle(document.querySelector('.translation-workspace')).borderTopColor,action:getComputedStyle(document.querySelector('#settings-form .primary-button')).backgroundColor}));
@@ -82,7 +88,7 @@ const fs=require('node:fs'),http=require('node:http'),assert=require('node:asser
   for(const [keys,value] of [['Control+d',''],['d',''],['Control+Alt+o','Ctrl+Alt+O'],['Shift+F5','Ctrl+Alt+O'],['Alt+Shift+Digit7','Alt+Shift+7'],['Control+F9','Ctrl+F9'],['Meta+Space','Super+Space'],['Control+Alt+d','Ctrl+Alt+D']]){await shortcut.press(keys);assert.equal(await shortcut.inputValue(),value,keys);}
   await page.screenshot({path:process.env.UI_SHORTCUT_SHOT||'/tmp/shortcut.png'});
   await page.locator('#settings-form .primary-button').click();await page.locator('#settings-dialog').waitFor({state:'hidden'});await page.locator('#toast').evaluate(el=>el.hidden=true);
-  assert.equal(await page.evaluate(()=>window.testCalls.filter(x=>x.name==='save_settings').at(-1).args.config.shortcut),'Ctrl+Alt+D');
+  assert.equal(await page.evaluate(()=>window.testCalls.filter(x=>x.name==='save_settings').at(-1).args.config.selection_shortcut),'Ctrl+Alt+D');
   await page.locator('#app-menu-toggle').click();await page.locator('#settings-open').click();assert.equal(await shortcut.inputValue(),'Ctrl+Alt+D');await page.locator('#shortcut-clear').click();assert.equal(await shortcut.inputValue(),'');await page.locator('[data-close="settings-dialog"]').click();
   await page.locator('#source-text').fill('Hello');
   assert.equal(await page.evaluate(()=>window.testCalls.filter(x=>x.name==='translate').length),0);

@@ -6,6 +6,8 @@ use tauri::Emitter;
 use tokio::sync::watch;
 
 #[cfg(target_os = "linux")]
+mod cinnamon;
+#[cfg(target_os = "linux")]
 mod desktop_entry;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -16,6 +18,8 @@ pub use shortcut::Shortcut;
 
 /// The configurable shortcut; the platform code follows changes without a restart.
 static SHORTCUT: OnceLock<watch::Sender<Option<Shortcut>>> = OnceLock::new();
+#[cfg(target_os = "linux")]
+const NO_SHORTCUT: &str = "No keyboard shortcut is set.";
 const IN_USE: &str = "Shortcut unavailable: Another program already uses this key combination.";
 
 /// Linux: one trigger per pair of distinct C presses; auto-repeat never counts.

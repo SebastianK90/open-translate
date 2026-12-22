@@ -1,6 +1,6 @@
-use super::{DoubleCopy, IN_USE, Shortcut, failed};
+use super::{DoubleCopy, IN_USE, NO_SHORTCUT, Shortcut, failed};
 use ashpd::desktop::{
-    Session,
+    ResponseError, Session,
     global_shortcuts::{GlobalShortcuts, NewShortcut},
 };
 use futures_util::StreamExt;
@@ -62,21 +62,49 @@ async fn portal(app: &AppHandle, mut setting: Setting) -> anyhow::Result<()> {
         // have associated this connection. Still attempt the shortcut session.
         eprintln!("Portal app ID could not be registered: {error}");
     }
-    let proxy = GlobalShortcuts::new().await.map_err(|error| {
+    let proxy = GlobalShortcuts::new().await;
+    if proxy.is_err() && super::cinnamon::running() {
+        return super::cinnamon::run(app, &mut setting, description(app)).await;
+    }
+    let proxy = proxy.map_err(|error| {
         eprintln!("Portal: {error}");
         anyhow::anyhow!("This desktop offers no global shortcuts to apps under Wayland. Sign in to an X11 session, or paste the clipboard into the window.")
     })?;
     let mut activated = proxy.receive_activated().await?;
+    // KDE still reserves Ctrl+Alt+D for DeepL Client, this app's former name.
+    kde(
+        "/component/dev_local_deepl_client",
+        "org.kde.kglobalaccel.Component",
+        "cleanUp",
+        &(),
+    )
+    .await;
     loop {
         let shortcut = setting.borrow_and_update().clone();
         let mut session = None;
         // Desktops keep an approved key per ID, so another key needs another ID.
         let mut id = String::new();
         match shortcut {
-            None => crate::ui::set_hotkey_status(app, "No keyboard shortcut is set."),
+            None => crate::ui::set_hotkey_status(app, NO_SHORTCUT),
             Some(shortcut) => {
                 id = format!("quick-translate-{shortcut}").to_lowercase();
-                match bind(app, &proxy, &id, &shortcut).await {
+                let mut bound = bind(app, &proxy, &id, &shortcut).await;
+                if bound.as_ref().is_ok_and(|(_, trigger)| trigger.is_empty())
+                    // KDE remembers an empty key after a declined request. Forget it to be asked again.
+                    && kde(
+                        "/kglobalaccel",
+                        "org.kde.KGlobalAccel",
+                        "unregister",
+                        &(app.config().identifier.as_str(), id.as_str()),
+                    )
+                    .await
+                {
+                    if let Ok((session, _)) = &bound {
+                        let _ = session.close().await;
+                    }
+                    bound = bind(app, &proxy, &id, &shortcut).await;
+                }
+                match bound {
                     Ok((bound, trigger)) => {
                         // The session stays open without a key: one assigned in the
                         // desktop's settings later works at once.
@@ -115,23 +143,54 @@ async fn portal(app: &AppHandle, mut setting: Setting) -> anyhow::Result<()> {
     }
 }
 
+fn description(app: &AppHandle) -> &'static str {
+    use crate::core::native_text::{NativeText, native_text};
+    native_text(&crate::ui::ui_language(app), NativeText::TranslateSelection)
+}
+
+/// One call to KDE's shortcut service; false on other desktops.
+async fn kde(
+    path: &str,
+    interface: &str,
+    method: &str,
+    arguments: &(impl serde::Serialize + ashpd::zbus::zvariant::DynamicType),
+) -> bool {
+    if !std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| desktop.contains("KDE")) {
+        return false;
+    }
+    let Ok(connection) = ashpd::zbus::Connection::session().await else {
+        return false;
+    };
+    let service = Some("org.kde.kglobalaccel");
+    connection
+        .call_method(service, path, Some(interface), method, arguments)
+        .await
+        .is_ok()
+}
+
 async fn bind(
     app: &AppHandle,
     proxy: &GlobalShortcuts,
     id: &str,
     shortcut: &Shortcut,
 ) -> anyhow::Result<(Session<GlobalShortcuts>, String)> {
-    use crate::core::native_text::{NativeText, native_text};
     let session = proxy.create_session(Default::default()).await?;
-    let description = native_text(&crate::ui::ui_language(app), NativeText::TranslateSelection);
     let trigger = shortcut.portal_trigger();
-    let request = NewShortcut::new(id, description).preferred_trigger(trigger.as_str());
+    let request = NewShortcut::new(id, description(app)).preferred_trigger(trigger.as_str());
     let bound = proxy
         .bind_shortcuts(&session, &[request], None, Default::default())
         .await?
-        .response()?;
+        .response();
+    let bound = match bound {
+        Ok(bound) => bound.shortcuts().to_vec(),
+        // GNOME 48 answers with an error although the shortcut was added.
+        Err(ashpd::Error::Response(ResponseError::Other)) => {
+            let list = proxy.list_shortcuts(&session, Default::default()).await?;
+            list.response()?.shortcuts().to_vec()
+        }
+        Err(error) => return Err(error.into()),
+    };
     let trigger = bound
-        .shortcuts()
         .iter()
         .find(|bound| bound.id() == id)
         .map(|bound| readable(bound.trigger_description()))

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.1.55 — 2026-12-22
+
+- The shortcut for selected text starts as **Ctrl+Alt+D** on Linux. A saved Ctrl+Alt+O, the former default, is replaced once; any other combination stays.
+- GNOME: the main window no longer covers GNOME's question about the shortcut, and GNOME 48 no longer shows "Shortcut unavailable" although the shortcut works.
+- Cinnamon under Wayland (Linux Mint 27) now has a working shortcut, through Cinnamon's custom shortcuts.
+- KDE: Ctrl+Alt+D is released from the former name of the app, and KDE asks again after a declined request.
+- Buttons and tabs no longer ignore clicks when everything in the window is selected, for example after Ctrl+A.
+- Tabs switch without delay when the history is long, and a long history opens faster.
+
 ## 0.1.54 — 2026-12-22
 
 - New logo for the app, the Windows program file and the AppImage.
