@@ -54,6 +54,14 @@ pub async fn run(
     }
 }
 
+/// Under X11 the app grabs the key itself, which the entry of a Wayland session would
+/// prevent. Returns whether there was one.
+pub fn forget() -> bool {
+    running()
+        && gsettings(&["get", SETTINGS, "custom-list"]).is_ok_and(|list| list.contains(ENTRY))
+        && bind(None, "").is_ok()
+}
+
 fn gsettings(arguments: &[&str]) -> Result<String> {
     let output = crate::share::host_command("gsettings")
         .args(arguments)

@@ -304,6 +304,10 @@ fn x11(app: &AppHandle, ms: u64, mut setting: Setting) -> anyhow::Result<()> {
     tauri::async_runtime::spawn({
         let (app, conn) = (app.clone(), conn.clone());
         async move {
+            if super::cinnamon::forget() {
+                // Cinnamon needs a moment to release the key.
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
             loop {
                 let shortcut = setting.borrow_and_update().clone();
                 let double_copy = format!("Ctrl+C+C · {ms} ms (X11)");

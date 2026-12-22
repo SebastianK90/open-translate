@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.56 — 2026-12-22
+
+- Cinnamon: the shortcut also works in an X11 session after the app has been used in a Wayland session. The entry in Cinnamon's custom shortcuts blocked the key there.
+
 ## 0.1.55 — 2026-12-22
 
 - The shortcut for selected text starts as **Ctrl+Alt+D** on Linux. A saved Ctrl+Alt+O, the former default, is replaced once; any other combination stays.
