@@ -346,7 +346,7 @@ function showSection(name) {
 }
 for(const button of document.querySelectorAll('[data-section]'))button.onclick=()=>showSection(button.dataset.section);
 showSection('general');
-$('settings-open').onclick=()=>{wordLookup.close();fillSettings();$('settings-dialog').showModal();};
+$('settings-open').onclick=()=>{wordLookup.close();fillSettings();$('settings-dialog').showModal();document.querySelector('.settings-nav [aria-current]').focus();};
 const missingKey=service=>service!=='web'&&!keys.has(service);
 function refreshKeys() {
   $('provider-info').textContent={web:t('Kostenlos und ohne API-Key, aber keine offizielle Schnittstelle: DeepL kann Anfragen ablehnen. Längere Texte werden in Abschnitten gesendet.'),google:t('Google Cloud Translation (Basic) mit eigenem API-Key aus der Google Cloud Console. Die ersten 500.000 Zeichen pro Monat sind kostenlos. Übersetzt auch Dokumente, bietet aber kein Write.'),gemini:t('Google Gemini mit eigenem API-Key aus Google AI Studio. Übersetzt per KI und kann auch Write übernehmen. Bis 15.000 Zeichen pro Anfrage, keine Dokumente. Die kostenlose Stufe hat niedrige Limits; die KI kann Inhalte selten verfälschen.'),azure:t('Azure Translator mit eigenem Key aus dem Azure-Portal. In der kostenlosen Stufe F0 sind 2 Millionen Zeichen pro Monat frei. Übersetzt auch Dokumente, bietet aber kein Write.')}[config.provider]??t('Offizielle REST-API für alle Tarife (Developer, Growth, Free, Pro). Am API-Key erkennt die App, ob der kostenlose oder der bezahlte Server zuständig ist. Write benötigt einen Tarif mit Write-Zugang.');
