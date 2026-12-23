@@ -13,7 +13,8 @@ pub(super) async fn read(
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     }
     let mut text = Err(anyhow::anyhow!("Clipboard unavailable"));
-    for _ in 0..if retry { 4 } else { 1 } {
+    let start = std::time::Instant::now();
+    for _ in 0..4 {
         if !current() {
             return Ok(None);
         }
@@ -21,7 +22,8 @@ pub(super) async fn read(
         if !current() {
             return Ok(None);
         }
-        if text.is_ok() {
+        // Programs can answer late, but a silent one must not block for seconds.
+        if text.is_ok() || start.elapsed() > std::time::Duration::from_secs(1) {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;

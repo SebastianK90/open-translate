@@ -2,6 +2,7 @@
 // Columns: German source, English, Czech, French, Japanese, Italian.
 export const locales = {en:'English',de:'Deutsch',cs:'Čeština',fr:'Français',ja:'日本語',it:'Italiano'};
 export const messages = [
+['Das Programm {name} hat die Markierung übernommen, deshalb wurde nichts ersetzt.','The program {name} has taken over the selection, so nothing was replaced.','Program {name} převzal výběr, proto nebylo nic nahrazeno.','Le programme {name} a repris la sélection ; rien n’a donc été remplacé.','{name} が選択範囲を引き継いだため、置き換えは行われませんでした。','Il programma {name} ha acquisito la selezione, quindi non è stato sostituito nulla.'],
 ['Ersetzen braucht deine Erlaubnis, Strg+V zu drücken. Bitte erneut versuchen oder Kopieren verwenden.','Replace needs your permission to press Ctrl+V. Please try again or use Copy.','Nahrazení potřebuje vaše povolení stisknout Ctrl+V. Zkuste to znovu nebo použijte Kopírovat.','Remplacer a besoin de votre autorisation pour appuyer sur Ctrl+V. Réessayez ou utilisez Copier.','置き換えには Ctrl+V を押すための許可が必要です。もう一度試すか、コピーを使用してください。','Sostituisci ha bisogno del tuo permesso per premere Ctrl+V. Riprova o usa Copia.'],
 ['DeepL Web · experimentell','DeepL Web · experimental','DeepL Web · experimentální','DeepL Web · expérimental','DeepL Web · 試験的','DeepL Web · sperimentale'],
 ['Allgemein','General','Obecné','Général','一般','Generali'],

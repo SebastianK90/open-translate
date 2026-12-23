@@ -16,6 +16,7 @@ use std::{
 use x11rb::{
     connection::Connection,
     protocol::{
+        res::{self, ConnectionExt as _},
         xproto::{
             AtomEnum, ClientMessageEvent, ConnectionExt as _, EventMask, KEY_PRESS_EVENT,
             KEY_RELEASE_EVENT, KeyButMask,
@@ -28,6 +29,8 @@ use x11rb::{
 const CONTROL: u32 = 0xffe3;
 const V: u32 = 0x76;
 const NO_FOCUS: &str = "Focus could not be restored to the original window.";
+
+const CHANGED: &str = "The original selection has changed. Select the text again.";
 
 /// Whether this Wayland desktop lets apps send key presses.
 static PORTAL: AtomicBool = AtomicBool::new(false);
@@ -58,15 +61,26 @@ pub fn capture() -> Option<Target> {
     })
 }
 
+/// Whether the original text is still selected. Call it while Quick Assist is open, which
+/// can then show the reason.
+pub fn check(target: Target, original: &str) -> Result<(), String> {
+    if let Some(window) = target.window
+        && let Ok(x11) = X11::new()
+    {
+        x11.owns_selection(window)?;
+    }
+    if selected(original) == Some(false) {
+        return Err(CHANGED.into());
+    }
+    Ok(())
+}
+
 pub fn replace(
     target: Target,
-    original: &str,
+    _original: &str,
     text: String,
     current: impl Fn() -> bool,
 ) -> Result<(), String> {
-    if selected(original) == Some(false) {
-        return Err("The original selection has changed. Select the text again.".into());
-    }
     crate::clipboard::write_text(text).map_err(|e| e.to_string())?;
     match target.window {
         Some(window) => X11::new()
@@ -118,6 +132,35 @@ impl X11 {
     fn active(&self) -> Option<u32> {
         self.property(self.root, "_NET_ACTIVE_WINDOW", AtomEnum::WINDOW)
             .filter(|window| *window != x11rb::NONE)
+    }
+    /// Clipboard tools and virtual machine agents can take over the selection with a copy of
+    /// its text. Many programs then drop their own, and pasting would insert, not replace.
+    fn owns_selection(&self, window: u32) -> Result<(), String> {
+        let owner = || Some(self.conn.get_selection_owner(1).ok()?.reply().ok()?.owner);
+        // XIDs of one program differ only in the bits of this mask. PRIMARY is atom 1.
+        let program = !self.conn.setup().resource_id_mask;
+        match owner() {
+            Some(owner) if owner != x11rb::NONE && (owner ^ window) & program != 0 => {
+                Err(match self.program_name(owner) {
+                    Some(name) if name != env!("CARGO_PKG_NAME") => format!(
+                        "The program {name} has taken over the selection, so nothing was replaced."
+                    ),
+                    _ => CHANGED.into(),
+                })
+            }
+            Some(x11rb::NONE) => Err(CHANGED.into()),
+            _ => Ok(()),
+        }
+    }
+    fn program_name(&self, window: u32) -> Option<String> {
+        let spec = res::ClientIdSpec {
+            client: window,
+            mask: res::ClientIdMask::LOCAL_CLIENT_PID,
+        };
+        let ids = self.conn.res_query_client_ids(&[spec]).ok()?.reply().ok()?;
+        let pid = *ids.ids.first()?.value.first()?;
+        let name = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+        Some(name.trim().to_owned())
     }
     fn held(&self, keys: KeyButMask) -> bool {
         self.conn

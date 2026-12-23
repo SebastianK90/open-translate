@@ -488,6 +488,13 @@ async fn replace_selection(
     };
     let target = lock(&state.replacement_target)?
         .ok_or("Replace is unavailable on this desktop. Please use Copy.")?;
+    #[cfg(target_os = "linux")]
+    {
+        let original = original.clone();
+        tokio::task::spawn_blocking(move || crate::replacement::check(target, &original))
+            .await
+            .map_err(|e| e.to_string())??;
+    }
     language_popup::close(&app, false);
     if let Some(window) = app.get_webview_window("quick") {
         window.hide().map_err(|e| e.to_string())?;
@@ -769,11 +776,17 @@ fn quick_from_reader(app: tauri::AppHandle, read: fn() -> anyhow::Result<String>
                 }
             }
             Err(e) => {
-                if current() {
-                    show_main(&app);
-                    if current() {
-                        let _ = app.emit("notice", e.to_string());
+                if current()
+                    && let Some(state) = app.try_state::<AppState>()
+                    && let Some(w) = app.get_webview_window("quick")
+                {
+                    if let Ok(mut quick) = state.quick_session.lock() {
+                        quick.start(String::new());
                     }
+                    position_quick(&app, &w);
+                    let _ = w.emit("quick-error", e.to_string());
+                    let _ = w.show();
+                    focus(&w);
                 }
             }
         }

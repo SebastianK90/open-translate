@@ -15,7 +15,7 @@ pub struct Target {
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{capture, detect_portal, mouse_released, replace, selected};
+pub use linux::{capture, check, detect_portal, mouse_released, replace, selected};
 
 #[cfg(target_os = "windows")]
 mod windows {

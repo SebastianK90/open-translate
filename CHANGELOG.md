@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.1.62 — 2026-12-23
+
+- Without selected text, the shortcut opens Quick Assist with the reason, no longer the main window.
+- X11: a clipboard tool or the agent of a virtual machine can take over the selection; many programs then drop theirs. Replace notices that, inserts nothing and names the program.
+- X11: keys no longer seem stuck when another program held the keyboard for a moment, which could keep Ctrl+C+C from working.
+- Linux: a program that hands over its selection late is asked again.
+
 ## 0.1.61 — 2026-12-23
 
 - Linux Mint and other X11 desktops: Quick Assist waits until the mouse button is released before it opens. Opening in the middle of selecting could change the selection, so Replace replaced only a part.

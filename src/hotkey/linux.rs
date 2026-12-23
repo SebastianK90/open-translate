@@ -289,7 +289,8 @@ fn grab(conn: &RustConnection, root: u32, shortcut: Option<&Shortcut>) -> Result
 fn x11(app: &AppHandle, ms: u64, mut setting: Setting) -> anyhow::Result<()> {
     let (conn, screen) = x11rb::connect(None)?;
     let conn = Arc::new(conn);
-    conn.xinput_xi_query_version(2, 0)?.reply()?;
+    // Before 2.1, key releases during another program's grab were lost and keys seemed stuck.
+    conn.xinput_xi_query_version(2, 2)?.reply()?;
     let root = conn.setup().roots[screen].root;
     conn.xinput_xi_select_events(
         root,
