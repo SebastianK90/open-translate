@@ -10,7 +10,7 @@ mod cinnamon;
 #[cfg(target_os = "linux")]
 mod desktop_entry;
 #[cfg(target_os = "linux")]
-mod linux;
+pub mod linux;
 mod shortcut;
 #[cfg(target_os = "windows")]
 mod windows;

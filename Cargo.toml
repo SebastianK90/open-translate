@@ -1,6 +1,6 @@
 [package]
 name = "open-translate"
-version = "0.1.59"
+version = "0.1.60"
 edition = "2024"
 license = "MIT"
 description = "Independent Windows and Linux desktop translation client with Quick Assist, local OCR and document translation"
@@ -51,8 +51,8 @@ dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] 
 libc = "0.2"
 gtk = "0.19"
 image = { version = "0.25", default-features = false, features = ["png"] }
-ashpd = { version = "0.14", default-features = false, features = ["tokio", "file_chooser", "global_shortcuts", "screenshot"] }
-x11rb = { version = "0.14", features = ["xinput"] }
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "file_chooser", "global_shortcuts", "remote_desktop", "screencast", "screenshot"] }
+x11rb = { version = "0.14", features = ["xinput", "xtest"] }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

@@ -1,0 +1,211 @@
+//! Linux: gives the focus back to the window the text came from and presses Ctrl+V there.
+//! X11 allows that directly; Wayland desktops only through their remote desktop portal,
+//! which asks once. Unlike on Windows there is no Ctrl+C to check the selection first: it
+//! would interrupt the program running in a terminal.
+use super::Target;
+use crate::hotkey::linux::keycodes;
+use ashpd::desktop::{
+    PersistMode,
+    remote_desktop::{DeviceType, KeyState, RemoteDesktop, SelectDevicesOptions},
+};
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
+use x11rb::{
+    connection::Connection,
+    protocol::{
+        xproto::{
+            AtomEnum, ClientMessageEvent, ConnectionExt as _, EventMask, KEY_PRESS_EVENT,
+            KEY_RELEASE_EVENT, KeyButMask,
+        },
+        xtest::ConnectionExt as _,
+    },
+    rust_connection::RustConnection,
+};
+
+const CONTROL: u32 = 0xffe3;
+const V: u32 = 0x76;
+const NO_FOCUS: &str = "Focus could not be restored to the original window.";
+
+/// Whether this Wayland desktop lets apps send key presses.
+static PORTAL: AtomicBool = AtomicBool::new(false);
+
+/// Call after the app has registered with the portal.
+pub async fn detect_portal() {
+    let types = match RemoteDesktop::new().await {
+        Ok(proxy) => proxy.available_device_types().await,
+        Err(error) => Err(error),
+    };
+    let available = types.is_ok_and(|types| types.contains(DeviceType::KEYBOARD));
+    PORTAL.store(available, Ordering::SeqCst);
+}
+
+pub fn capture() -> Option<Target> {
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        // Apps cannot see other windows here. The desktop itself returns the focus to the
+        // last one when Quick Assist closes.
+        return PORTAL
+            .load(Ordering::SeqCst)
+            .then_some(Target { window: None });
+    }
+    let x11 = X11::new().ok()?;
+    let window = x11.active()?;
+    let own = x11.property(window, "_NET_WM_PID", AtomEnum::CARDINAL) == Some(std::process::id());
+    (!own).then_some(Target {
+        window: Some(window),
+    })
+}
+
+pub fn replace(
+    target: Target,
+    _original: &str,
+    text: String,
+    current: impl Fn() -> bool,
+) -> Result<(), String> {
+    crate::clipboard::write_text(text).map_err(|e| e.to_string())?;
+    match target.window {
+        Some(window) => X11::new()
+            .map_err(|e| e.to_string())?
+            .paste(window, current),
+        None => tauri::async_runtime::block_on(paste_through_portal(current)),
+    }
+}
+
+struct X11 {
+    conn: RustConnection,
+    root: u32,
+}
+impl X11 {
+    fn new() -> anyhow::Result<Self> {
+        let (conn, screen) = x11rb::connect(None)?;
+        let root = conn.setup().roots[screen].root;
+        Ok(Self { conn, root })
+    }
+    fn atom(&self, name: &str) -> Option<u32> {
+        let cookie = self.conn.intern_atom(false, name.as_bytes()).ok()?;
+        Some(cookie.reply().ok()?.atom)
+    }
+    fn property(&self, window: u32, name: &str, kind: AtomEnum) -> Option<u32> {
+        let cookie = self
+            .conn
+            .get_property(false, window, self.atom(name)?, kind, 0, 1)
+            .ok()?;
+        cookie.reply().ok()?.value32()?.next()
+    }
+    fn active(&self) -> Option<u32> {
+        self.property(self.root, "_NET_ACTIVE_WINDOW", AtomEnum::WINDOW)
+            .filter(|window| *window != x11rb::NONE)
+    }
+    fn modifiers_down(&self) -> bool {
+        let held = KeyButMask::SHIFT | KeyButMask::CONTROL | KeyButMask::MOD1 | KeyButMask::MOD4;
+        self.conn
+            .query_pointer(self.root)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .is_some_and(|pointer| u16::from(pointer.mask) & u16::from(held) != 0)
+    }
+    fn paste(&self, window: u32, current: impl Fn() -> bool) -> Result<(), String> {
+        if !wait(800, || !self.modifiers_down()) {
+            return Err("Release all modifier keys and choose Replace again.".into());
+        }
+        let activate = || -> Option<()> {
+            // Source 2: a request by the user, which window managers do not refuse.
+            let kind = self.atom("_NET_ACTIVE_WINDOW")?;
+            let event =
+                ClientMessageEvent::new(32, window, kind, [2, x11rb::CURRENT_TIME, 0, 0, 0]);
+            let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+            self.conn
+                .send_event(false, self.root, mask, event)
+                .ok()?
+                .check()
+                .ok()
+        };
+        activate().ok_or(NO_FOCUS)?;
+        if !wait(1000, || self.active() == Some(window)) || !current() {
+            return Err(NO_FOCUS.into());
+        }
+        // The window itself learns about its focus a little later.
+        std::thread::sleep(Duration::from_millis(80));
+        let press = || -> anyhow::Result<()> {
+            let code = |symbol| {
+                let codes = keycodes(&self.conn, &[symbol])?;
+                codes.first().copied().ok_or(anyhow::anyhow!("No key"))
+            };
+            let (control, v) = (code(CONTROL)?, code(V)?);
+            for (kind, key) in [
+                (KEY_PRESS_EVENT, control),
+                (KEY_PRESS_EVENT, v),
+                (KEY_RELEASE_EVENT, v),
+                (KEY_RELEASE_EVENT, control),
+            ] {
+                self.conn
+                    .xtest_fake_input(kind, key, x11rb::CURRENT_TIME, self.root, 0, 0, 0)?
+                    .check()?;
+            }
+            Ok(())
+        };
+        press().map_err(|e| e.to_string())
+    }
+}
+fn wait(ms: u64, done: impl Fn() -> bool) -> bool {
+    let start = Instant::now();
+    while !done() {
+        if start.elapsed() > Duration::from_millis(ms) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    true
+}
+
+/// The portal's proof that the user has allowed this before; it changes with every use.
+fn permission_file() -> Option<PathBuf> {
+    let storage = crate::core::config::Storage::discover().ok()?;
+    Some(storage.config.with_file_name("replace-permission"))
+}
+async fn paste_through_portal(current: impl Fn() -> bool) -> Result<(), String> {
+    let file = permission_file();
+    let saved = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok());
+    let press = async {
+        let proxy = RemoteDesktop::new().await?;
+        let session = proxy.create_session(Default::default()).await?;
+        let options = SelectDevicesOptions::default()
+            .set_devices(DeviceType::KEYBOARD)
+            .set_persist_mode(PersistMode::ExplicitlyRevoked)
+            .set_restore_token(saved.as_deref());
+        proxy.select_devices(&session, options).await?;
+        let started = proxy.start(&session, None, Default::default()).await?;
+        let started = started.response()?;
+        if let (Some(file), Some(token)) = (&file, started.restore_token()) {
+            let _ = crate::core::config::atomic_write(file, token.as_bytes());
+        }
+        // The focus moves from Quick Assist or the desktop's question back to the window.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let allowed = started.devices().contains(DeviceType::KEYBOARD);
+        if allowed && current() {
+            for (key, state) in [
+                (CONTROL, KeyState::Pressed),
+                (V, KeyState::Pressed),
+                (V, KeyState::Released),
+                (CONTROL, KeyState::Released),
+            ] {
+                proxy
+                    .notify_keyboard_keysym(&session, key as i32, state, Default::default())
+                    .await?;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        // Ends the desktop's sign that an app is in control.
+        let _ = session.close().await;
+        Ok::<_, ashpd::Error>(allowed)
+    };
+    match press.await {
+        Ok(true) => Ok(()),
+        Ok(false) | Err(ashpd::Error::Response(_)) => Err(
+            "Replace needs your permission to press Ctrl+V. Please try again or use Copy.".into(),
+        ),
+        Err(error) => Err(error.to_string()),
+    }
+}

@@ -7,21 +7,15 @@ pub struct Target {
     focus: isize,
     #[cfg(target_os = "windows")]
     process_id: u32,
+    /// The X11 window; none under Wayland, where the desktop returns the focus itself.
+    #[cfg(target_os = "linux")]
+    window: Option<u32>,
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn capture() -> Option<Target> {
-    None
-}
-#[cfg(not(target_os = "windows"))]
-pub fn replace(
-    _target: Target,
-    _original: &str,
-    _text: String,
-    _current: impl Fn() -> bool,
-) -> Result<(), String> {
-    Err("Replace is unavailable on this desktop. Please use Copy.".into())
-}
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::{capture, detect_portal, replace};
 
 #[cfg(target_os = "windows")]
 mod windows {

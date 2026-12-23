@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.60 — 2026-12-23
+
+- **Replace** in Quick Assist works on Linux: in X11 sessions (such as Cinnamon on Linux Mint), and under Wayland on GNOME and KDE Plasma, which ask for permission the first time. Cinnamon under Wayland does not let apps press keys, so the button stays disabled there.
+
 ## 0.1.59 — 2026-12-23
 
 - GNOME: Quick Assist can be moved and resized with the mouse again. GNOME takes the focus while it moves a window, and the app closed Quick Assist because of that.

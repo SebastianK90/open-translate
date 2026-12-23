@@ -39,7 +39,7 @@ node scripts/setup-pdfium.cjs
 cargo run --locked
 ```
 
-Screenshot and shortcut integration under Wayland additionally require a functioning desktop portal and the backend of the desktop (KDE or GNOME). Under X11 the client uses `xdotool` for selection replacement; install it if that feature is needed. The credential store requires a running Secret Service implementation. Media decoding depends on installed GStreamer plugins.
+Screenshot and shortcut integration under Wayland additionally require a functioning desktop portal and the backend of the desktop (KDE or GNOME). The credential store requires a running Secret Service implementation. Media decoding depends on installed GStreamer plugins.
 
 For Quick Assist position restoration and pointer placement on KDE Wayland, install XWayland (`xorg-xwayland` on Arch/CachyOS, `xwayland` on Ubuntu). When available, it is selected for the app's windows before GTK initializes. Keep `WAYLAND_DISPLAY` set so desktop portals and PRIMARY selection continue to use the Wayland session. An explicit `GDK_BACKEND` overrides this automatic selection.
 

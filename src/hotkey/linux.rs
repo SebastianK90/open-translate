@@ -62,6 +62,7 @@ async fn portal(app: &AppHandle, mut setting: Setting) -> anyhow::Result<()> {
         // have associated this connection. Still attempt the shortcut session.
         eprintln!("Portal app ID could not be registered: {error}");
     }
+    crate::replacement::detect_portal().await;
     let proxy = GlobalShortcuts::new().await;
     if proxy.is_err() && super::cinnamon::running() {
         return super::cinnamon::run(app, &mut setting, description(app)).await;
@@ -210,7 +211,7 @@ fn readable(trigger: &str) -> String {
 }
 
 /// All keys of the current layout that carry one of the symbols.
-fn keycodes(conn: &RustConnection, symbols: &[u32]) -> Result<Vec<u8>, ReplyError> {
+pub fn keycodes(conn: &RustConnection, symbols: &[u32]) -> Result<Vec<u8>, ReplyError> {
     let setup = conn.setup();
     let mapping = conn
         .get_keyboard_mapping(setup.min_keycode, setup.max_keycode - setup.min_keycode + 1)?

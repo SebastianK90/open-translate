@@ -723,6 +723,9 @@ fn quick_from_reader(app: tauri::AppHandle, read: fn() -> anyhow::Result<String>
         match text {
             Ok(None) => (),
             Ok(Some(text)) => {
+                // The clipboard can hold anything; only the selection can be replaced.
+                #[cfg(target_os = "linux")]
+                let target = target.filter(|_| !retry || is_selected(&text));
                 if current()
                     && let Some(state) = app.try_state::<AppState>()
                     && let Ok(mut saved) = state.quick_text.lock()
@@ -771,6 +774,12 @@ fn quick_from_reader(app: tauri::AppHandle, read: fn() -> anyhow::Result<String>
             }
         }
     });
+}
+
+#[cfg(target_os = "linux")]
+fn is_selected(text: &str) -> bool {
+    crate::clipboard::read_selection()
+        .is_ok_and(|selection| selection.split_whitespace().eq(text.split_whitespace()))
 }
 
 fn position_quick(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
