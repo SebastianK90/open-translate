@@ -11,7 +11,7 @@ const isOverlay = new URLSearchParams(location.search).has('overlay');
 const native = Boolean(window.__TAURI__);
 const invoke = (command, args = {}) => native ? window.__TAURI__.core.invoke(command, args) : Promise.reject(new Error('Bitte die Desktop-App mit cargo run starten. Die Browseransicht zeigt nur die Oberfläche.'));
 import {languages, writeLanguages, languageChoices} from './languages.js';
-let config = {provider:'api',write_provider:null,document_provider:null,gemini_model:'gemini-3.5-flash-lite',azure_region:'',source:'AUTO',target:'DE',theme:'light',history_enabled:true,start_in_tray:true,hotkey_ms:350,selection_shortcut:'',quick_mode_policy:'remember_last',last_mode:'translate',write_language:'DE',write_style:'simple',ui_language:'de',quick_position_policy:'remember_last'};
+let config = {provider:'web',write_provider:null,document_provider:null,gemini_model:'gemini-3.5-flash-lite',azure_region:'',source:'AUTO',target:'DE',theme:'light',history_enabled:true,start_in_tray:true,hotkey_ms:350,selection_shortcut:'',quick_mode_policy:'remember_last',last_mode:'translate',write_language:'DE',write_style:'simple',ui_language:'de',quick_position_policy:'remember_last',main_size:{width:1140,height:760},quick_size:{width:630,height:384}};
 const writingStyles={default:['Standard','Grammatik und Formulierungen verbessern, ohne einen bestimmten Schreibstil vorzugeben.'],simple:['Einfach','Kurze Sätze, verständliche Worte und eine klare Aussage.'],business:['Geschäftlich','Professionell formuliert – für E-Mails, Angebote und deinen Arbeitsalltag.'],academic:['Akademisch','Präzise und sachlich formuliert – mit einer strukturierten Ausdrucksweise.'],casual:['Locker','Unkompliziert, natürlich und nahbar. So, wie du dich unterhältst.']};
 const styleLanguages=['DE','EN','EN-GB','EN-US','FR','ES','IT','PT','PT-BR','PT-PT'];
 const effectiveStyle=()=>styleLanguages.includes(config.write_language)?config.write_style:'default';
@@ -52,14 +52,14 @@ function refreshSpeechButtons(){
   wordLookup.refreshSpeech();
 }
 const nameOf = code => {if(!code)return '';if(code.toUpperCase()==='AUTO')return t('Automatisch erkennen');try{return intl('DisplayNames',currentLocale(),{type:'language'}).of(code.toLowerCase());}catch{return code;}};
-const modes = {api:'DeepL API',web:'Web · experimentell',google:'Google Cloud Translation',gemini:'Google Gemini (KI)',azure:'Azure Translator'};
+const modes = {api:'DeepL API',web:'DeepL Web · experimentell',google:'Google Cloud Translation',gemini:'Google Gemini (KI)',azure:'Azure Translator'};
 // Write and documents follow the text service while not chosen separately (as Config::write_service).
 const writeService=()=>config.write_provider??(['web','gemini'].includes(config.provider)?config.provider:'api');
 const documentService=()=>config.document_provider??(['web','google','azure'].includes(config.provider)?config.provider:'api');
-const keyStatus=()=>keys.has($('key-service').value)?t('✓ Key im Schlüsselspeicher vorhanden.'):t('Kein Key gespeichert.');
 function errorText(e) { return e instanceof Error ? e.message : String(e); }
 // Shown as a popover: an open dialog covers everything else on the page.
 function notify(text) { if($('toast').matches(':popover-open'))$('toast').hidePopover();$('toast').showPopover();$('toast').textContent = localizedError(text); $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 6000); }
+const keyRows=document.querySelectorAll('[data-key]');
 function applyTheme() { document.documentElement.dataset.theme = config.theme === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : config.theme; }
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 let appVersion='';
@@ -103,12 +103,12 @@ function syncLabels() {
   $('translation-status').textContent=mainBusy?t(mainMode==='write'?'Wird verbessert …':'Wird übersetzt …'):'';$('keyboard-hint').hidden=mainBusy;
   $('result-display').setAttribute('aria-busy',String(mainBusy));
   $('mode-label').textContent = t(modes[config.provider]);
-  $('request-hint').replaceChildren(Object.assign(document.createElement('span'),{className:'status-dot'}), document.createTextNode({web:t('Web-Backend · experimentell'),api:t('Offizielle DeepL API')}[config.provider]??t(modes[config.provider])));
+  $('request-hint').replaceChildren(Object.assign(document.createElement('span'),{className:'status-dot'}), document.createTextNode(config.provider==='api'?t('Offizielle DeepL API'):t(modes[config.provider])));
   $('privacy-note').textContent = config.history_enabled ? t('Verlauf bleibt auf diesem Gerät.') : t('Verlauf ist ausgeschaltet.');
   $('detected-language').textContent=result?detectedText(result):t('Bereit, wenn du es bist.');
   $('page-title').textContent=view==='favorites'?t('Worte, die bleiben.'):t('Ein Blick zurück.');
   $('page-description').textContent=view==='favorites'?t('Deine gespeicherten Lieblingsübersetzungen.'):t('Alle Übersetzungen. Auf deinem Gerät.');
-  $('key-status').textContent=keyStatus();
+  refreshKeys();
   $('hotkey-status').textContent=localizedError(hotkeyStatus);
   count();
   applyTheme();
@@ -308,11 +308,59 @@ $('capture-screen').onclick=async()=>{
 $('clear-history').onclick = async()=> {if(!entries.length)return;if(confirm(t('Den gesamten Übersetzungsverlauf einschließlich Favoriten löschen?')))try{await invoke('clear_history');}catch(e){notify(errorText(e));}};
 $('licenses-open').onclick=async()=>{try{const text=await invoke('third_party_licenses');$('licenses-text').textContent=text;$('licenses-dialog').showModal();}catch(e){notify(errorText(e));}};
 $('theme-toggle').onclick = async()=> {config.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';applyTheme();try{await persist();}catch(e){notify(errorText(e));}};
-function providerInfo() { const p=$('provider').value;$('provider-info').textContent = {web:t('Translate und Write über das experimentelle OneShot-Backend ohne API-Key. Längere Texte werden in Abschnitten zu 1.500 Zeichen mit kurzer Pause nacheinander gesendet. Server können Anfragen ablehnen.'),google:t('Google Cloud Translation (Basic) mit eigenem API-Key aus der Google Cloud Console. Die ersten 500.000 Zeichen pro Monat sind kostenlos. Übersetzt auch Dokumente, bietet aber kein Write.'),gemini:t('Google Gemini mit eigenem API-Key aus Google AI Studio. Übersetzt per KI und kann auch Write übernehmen. Bis 15.000 Zeichen pro Anfrage, keine Dokumente. Die kostenlose Stufe hat niedrige Limits; die KI kann Inhalte selten verfälschen.'),azure:t('Azure Translator mit eigenem Key aus dem Azure-Portal. In der kostenlosen Stufe F0 sind 2 Millionen Zeichen pro Monat frei. Übersetzt auch Dokumente, bietet aber kein Write.')}[p]??t('Offizielle REST-API für alle Tarife (Developer, Growth, Free, Pro). Am API-Key erkennt die App, ob der kostenlose oder der bezahlte Server zuständig ist. Write benötigt einen Tarif mit Write-Zugang.');$('gemini-settings').hidden=p!=='gemini'&&$('write-provider').value!=='gemini';$('azure-settings').hidden=p!=='azure'&&$('document-provider').value!=='azure'; }
-$('settings-open').onclick = ()=> {wordLookup.close();$('ui-language').value=config.ui_language;$('provider').value=config.provider;$('write-provider').value=writeService();$('document-provider').value=documentService();$('gemini-model').value=config.gemini_model||'gemini-3.5-flash-lite';$('azure-region').value=config.azure_region||'';$('key-service').value=['google','gemini','azure'].includes(config.provider)?config.provider:'api';$('key-status').textContent=keyStatus();$('theme').value=config.theme;$('hotkey-ms').value=config.hotkey_ms;$('shortcut').value=config.selection_shortcut??'';$('quick-mode-policy').value=config.quick_mode_policy;$('quick-position-policy').value=config.quick_position_policy;$('main-width').value=config.main_size?.width??1140;$('main-height').value=config.main_size?.height??760;$('quick-width').value=config.quick_size?.width??630;$('quick-height').value=config.quick_size?.height??384;$('history-enabled').checked=config.history_enabled;$('start-in-tray').checked=config.start_in_tray;providerInfo();$('settings-dialog').showModal();};
-$('ui-language').onchange=async()=>{const previous=config.ui_language;config.ui_language=$('ui-language').value;syncLabels();count();renderHistory();providerInfo();try{await persist();notify(t('Einstellungen gespeichert.'));}catch(e){config.ui_language=previous;$('ui-language').value=previous;syncLabels();renderHistory();notify(errorText(e));}};
+// Settings: every control names its field in `data-setting` and saves itself when changed.
+const settingInputs=[...document.querySelectorAll('[data-setting]')];
+function fillSettings(typing) {
+  const values={...config,write_provider:writeService(),document_provider:documentService()};
+  for(const input of settingInputs){
+    if(input===typing&&/^(?:text|number)$/.test(input.type))continue;
+    const [name,part]=input.dataset.setting.split('.'),value=part?values[name]?.[part]:values[name];
+    if(input.type==='checkbox')input.checked=value;else input.value=value??'';
+  }
+  refreshKeys();
+}
+let savedTimer;
+function showSaved() {
+  clearTimeout(savedTimer);$('settings-hint').hidden=true;$('settings-saved').hidden=false;
+  savedTimer=setTimeout(()=>{$('settings-saved').hidden=true;$('settings-hint').hidden=false;},2000);
+}
+// A change of the service or its key makes the shown result outdated; without a key there is nothing to ask for.
+function translateAgain() {invalidate();if(!missingKey(mainMode==='write'?writeService():config.provider))scheduleMain();}
+async function saveSetting(input) {
+  if(!input.reportValidity())return;
+  const [name,part]=input.dataset.setting.split('.'),previous=config[name];
+  let value=input.type==='checkbox'?input.checked:input.type==='number'||name==='hotkey_ms'?Number(input.value):input.value.trim();
+  if(name==='azure_region')value=value.replace(/\s/g,'').toLowerCase().replace(/^global$/,'');
+  config[name]=part?{...previous,[part]:value}:value;
+  const refresh=()=>{syncLabels();fillSettings();if(name==='ui_language'){count();renderHistory();}};
+  refresh();
+  try{await persist();showSaved();if(['provider','write_provider','gemini_model','azure_region'].includes(name))translateAgain();}
+  catch(e){config[name]=previous;refresh();notify(errorText(e));}
+}
+for(const input of settingInputs)input.onchange=()=>saveSetting(input);
+$('settings-form').onsubmit=e=>e.preventDefault();
+// Escape closes without leaving the field first, and only leaving it reports the change.
+$('settings-dialog').oncancel=()=>document.activeElement?.blur();
+function showSection(name) {
+  for(const button of document.querySelectorAll('.settings-nav [data-section]')){const active=button.dataset.section===name;button.toggleAttribute('aria-current',active);$('settings-'+button.dataset.section).hidden=!active;}
+}
+for(const button of document.querySelectorAll('[data-section]'))button.onclick=()=>showSection(button.dataset.section);
+showSection('general');
+$('settings-open').onclick=()=>{wordLookup.close();fillSettings();$('settings-dialog').showModal();};
+const missingKey=service=>service!=='web'&&!keys.has(service);
+function refreshKeys() {
+  $('provider-info').textContent={web:t('Kostenlos und ohne API-Key, aber keine offizielle Schnittstelle: DeepL kann Anfragen ablehnen. Längere Texte werden in Abschnitten gesendet.'),google:t('Google Cloud Translation (Basic) mit eigenem API-Key aus der Google Cloud Console. Die ersten 500.000 Zeichen pro Monat sind kostenlos. Übersetzt auch Dokumente, bietet aber kein Write.'),gemini:t('Google Gemini mit eigenem API-Key aus Google AI Studio. Übersetzt per KI und kann auch Write übernehmen. Bis 15.000 Zeichen pro Anfrage, keine Dokumente. Die kostenlose Stufe hat niedrige Limits; die KI kann Inhalte selten verfälschen.'),azure:t('Azure Translator mit eigenem Key aus dem Azure-Portal. In der kostenlosen Stufe F0 sind 2 Millionen Zeichen pro Monat frei. Übersetzt auch Dokumente, bietet aber kein Write.')}[config.provider]??t('Offizielle REST-API für alle Tarife (Developer, Growth, Free, Pro). Am API-Key erkennt die App, ob der kostenlose oder der bezahlte Server zuständig ist. Write benötigt einen Tarif mit Write-Zugang.');
+  const service=[config.provider,writeService(),documentService()].find(missingKey);
+  $('key-missing').hidden=!service;if(service)$('key-missing').firstElementChild.textContent=t('Für {service} ist noch kein API-Key gespeichert.',{service:t(modes[service])});
+  for(const row of keyRows){const saved=keys.has(row.dataset.key);row.querySelector('[data-key-status]').textContent=saved?t('✓ Key im Schlüsselspeicher vorhanden.'):t('Kein Key gespeichert.');row.querySelector('button').hidden=!saved;}
+}
+for(const row of keyRows){
+  const service=row.dataset.key,input=row.querySelector('input');
+  const used=()=>[config.provider,writeService()].includes(service);
+  input.onchange=async()=>{if(!input.value.trim())return;try{await invoke('save_api_key',{key:input.value,service});keys.add(service);input.value='';refreshKeys();showSaved();if(used())translateAgain();}catch(e){notify(errorText(e));}};
+  row.querySelector('button').onclick=async()=>{try{await invoke('delete_api_key',{service});keys.delete(service);refreshKeys();notify(t('API-Key entfernt.'));}catch(e){notify(errorText(e));}};
+}
 $('quick-settings').onclick=()=>invoke('open_main',{request:null,translation:null,mode:null,settings:true}).catch(e=>notify(errorText(e)));
-$('provider').onchange = $('write-provider').onchange = $('document-provider').onchange = providerInfo;
 // Letters follow the keyboard layout (keyCode), digits the key itself: AltGr or Shift change `key`.
 // WebKitGTK does not report a held Super key as metaKey.
 let superHeld=false;
@@ -327,14 +375,10 @@ $('shortcut').onkeydown = e=>{
   if(!key||e.repeat)return;
   const combination=[e.ctrlKey&&'Ctrl',e.altKey&&'Alt',e.shiftKey&&'Shift',logo&&'Super',key].filter(Boolean);
   const usable=logo||(e.ctrlKey||e.altKey)&&combination.length>(key.length>1&&key!=='Space'?1:2);
-  if(usable){$('shortcut').value=combination.join('+');$('toast').hidden=true;}
+  if(usable){$('shortcut').value=combination.join('+');$('toast').hidden=true;saveSetting($('shortcut'));}
   else notify(t('Bitte zwei Zusatztasten verwenden, z. B. Strg+Alt oder Alt+Umschalt.'));
 };
-$('shortcut-clear').onclick = ()=>{$('shortcut').value='';};
-$('key-service').onchange = ()=>{$('key-status').textContent=keyStatus();};
-$('key-save').onclick = async()=> {try{const service=$('key-service').value;await invoke('save_api_key',{key:$('api-key').value,service});keys.add(service);$('api-key').value='';$('key-status').textContent=t('✓ Sicher gespeichert.');notify(t('API-Key im Betriebssystem-Tresor gespeichert.'));}catch(e){notify(errorText(e));}};
-$('key-delete').onclick = async()=> {try{const service=$('key-service').value;await invoke('delete_api_key',{service});keys.delete(service);$('key-status').textContent=t('Kein Key gespeichert.');notify(t('API-Key entfernt.'));}catch(e){notify(errorText(e));}};
-$('settings-form').onsubmit = async e=> {e.preventDefault();const next={...config,provider:$('provider').value,write_provider:$('write-provider').value,document_provider:$('document-provider').value,gemini_model:$('gemini-model').value.trim(),azure_region:$('azure-region').value.replace(/\s/g,'').toLowerCase().replace(/^global$/,''),theme:$('theme').value,hotkey_ms:Number($('hotkey-ms').value),selection_shortcut:$('shortcut').value,history_enabled:$('history-enabled').checked,start_in_tray:$('start-in-tray').checked,quick_mode_policy:$('quick-mode-policy').value,quick_position_policy:$('quick-position-policy').value,main_size:{width:Math.round(Number($('main-width').value)),height:Math.round(Number($('main-height').value))},quick_size:{width:Math.round(Number($('quick-width').value)),height:Math.round(Number($('quick-height').value))}};const changedProvider=['provider','write_provider','gemini_model','azure_region'].some(k=>next[k]!==config[k]);try{await invoke('save_settings',{config:next});config=next;syncLabels();if(changedProvider){invalidate();scheduleMain();}$('settings-dialog').close();notify(t('Einstellungen gespeichert.'));}catch(err){notify(errorText(err));}};
+$('shortcut-clear').onclick = ()=>{$('shortcut').value='';saveSetting($('shortcut'));};
 $('quick-close').onclick = ()=>{quickGeneration++;quickOpenGeneration++;pendingQuick=null;invoke('hide_quick').catch(e=>notify(errorText(e)));};
 $('quick-main').onclick = ()=>invoke('open_main',{request:{text:quickOriginal,source:quickMode==='write'?'AUTO':config.source,target:quickMode==='write'?config.write_language:config.target,style:quickMode==='write'?effectiveStyle():'default'},translation:quickResult,mode:quickMode,settings:false}).catch(e=>notify(errorText(e)));
 $('quick-replace').onclick=async()=>{if(!quickResult||!quickCanReplace||quickReplacing)return;const session=quickSessionId;quickReplacing=true;updateReplaceButton();try{await invoke('replace_selection',{session,displayed:quickResult.text});if(session===quickSessionId)quickCanReplace=false;}catch(e){notify(errorText(e));}finally{quickReplacing=false;updateReplaceButton();}};
@@ -362,12 +406,12 @@ async function init() {
   await listen('notice',e=>notify(e.payload));
   if(!isOverlay){await listen('document-progress',e=>mediaController.progress(e.payload));await listen('native-file-drop',e=>mediaController.nativeDrop(e.payload));}
   await listen('hotkey-status',e=>{hotkeyStatus=e.payload;$('hotkey-status').textContent=localizedError(hotkeyStatus);});
-  await listen('settings-changed',e=> {const watched=['provider','write_provider','gemini_model','azure_region','source','target','write_language','write_style'];const changed=watched.some(k=>e.payload[k]!==undefined && config[k]!==e.payload[k]);const languageChanged=e.payload.ui_language && config.ui_language!==e.payload.ui_language;config={...config,...e.payload};if(changed){invalidate();scheduleMain();quickGeneration++;quickResult=null;$('quick-copy').disabled=true;}syncLabels();if(languageChanged){count();renderHistory();if($('settings-dialog').open)providerInfo();if($('language-dialog').open)renderLanguages();}});
+  await listen('settings-changed',e=> {const watched=['provider','write_provider','gemini_model','azure_region','source','target','write_language','write_style'];const changed=watched.some(k=>e.payload[k]!==undefined && config[k]!==e.payload[k]);const languageChanged=e.payload.ui_language && config.ui_language!==e.payload.ui_language;config={...config,...e.payload};if(changed){invalidate();scheduleMain();quickGeneration++;quickResult=null;$('quick-copy').disabled=true;}syncLabels();if($('settings-dialog').open)fillSettings(document.activeElement);if(languageChanged){count();renderHistory();if($('language-dialog').open)renderLanguages();}});
   if (!isOverlay) await listen('load-translation',e=> {if(!ready){deferredTranslation=e.payload;return;}loadTranslation(e.payload);});
   if(!isOverlay)await listen('history-changed',async()=> {try{entries=(await invoke('bootstrap')).history;renderHistory();}catch(e){notify(errorText(e));}});
   if(isOverlay){await listen('quick-language-popup-closed',()=>{quickLanguageOpen=false;syncQuickLanguages();});await listen('quick-language-selected',async e=>{if(e.payload===quickMode&&quickOriginal)await translateQuick(quickOriginal);});}
   if (isOverlay) await listen('quick-text',e=>{if(!ready){deferredQuick=e.payload;return;}return openQuick(e.payload).catch(err=>notify(errorText(err)));});
-  const state = await invoke('bootstrap');inlineQuickLanguages=state.inline_quick_languages===true;config={...config,...state.config};keys=new Set(state.keys??[]);appVersion=state.version||'';hotkeyStatus=state.hotkey_status;entries=state.history;shareSupported=state.share_supported!==false;syncLabels();count();renderHistory();$('key-status').textContent=state.key_present?t('✓ Key im Schlüsselspeicher vorhanden.'):t('Kein Key gespeichert.');
+  const state = await invoke('bootstrap');inlineQuickLanguages=state.inline_quick_languages===true;config={...config,...state.config};keys=new Set(state.keys??[]);appVersion=state.version||'';hotkeyStatus=state.hotkey_status;entries=state.history;shareSupported=state.share_supported!==false;syncLabels();count();renderHistory();
   ready=true;
   if(!isOverlay&&state.startup_notice){
     const showRecovery=()=>notify(t(state.startup_notice));

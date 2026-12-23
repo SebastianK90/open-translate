@@ -1,6 +1,6 @@
 # Data handling
 
-- Translation sends source text to the selected service: the DeepL API, the experimental DeepL web provider, Google Cloud Translation, Google Gemini or Azure Translator. Write goes to DeepL or Gemini, documents to DeepL, Google Cloud Translation or Azure Translator, as chosen in Settings. The DeepL API, both Google services and Azure Translator use user-supplied keys, each stored in the operating system's credential store.
+- Translation sends source text to the selected service, which is the experimental DeepL web provider until you choose another one: the DeepL API, the experimental DeepL web provider, Google Cloud Translation, Google Gemini or Azure Translator. Write goes to DeepL or Gemini, documents to DeepL, Google Cloud Translation or Azure Translator, as chosen in Settings. The DeepL API, both Google services and Azure Translator use user-supplied keys, each stored in the operating system's credential store.
 - Contextual alternatives and dictionary lookup use external DeepL services, whatever service translates. Interactive alternatives and dictionary operations may use the web service even when translation uses the API.
 - Text-to-speech sends the selected text to Microsoft Edge's speech service. Audio is held in memory for playback.
 - Image OCR and screenshot OCR run locally. The recognized text is then used by the translation flow. Images are not uploaded by the OCR path.

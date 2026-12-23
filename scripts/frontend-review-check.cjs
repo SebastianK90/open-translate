@@ -63,11 +63,10 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
      await openSettings();const toggle=page.getByRole('switch',{name:'Im Tray starten',exact:true});
      assert.equal(await toggle.isChecked(),true,'Tray startup is enabled by default');
      await toggle.focus();await page.keyboard.press('Space');
-     await page.locator('#settings-form button[type="submit"]').click();
      await page.waitForFunction(()=>window.calls.some(c=>c.name==='save_settings'&&c.args.config.start_in_tray===false));
      await page.reload();await page.waitForFunction(()=>window.calls.some(c=>c.name==='bootstrap'));
      await openSettings();assert.equal(await toggle.isChecked(),false,'Opt-out survives reloading');
-     await toggle.check();await page.locator('#settings-form button[type="submit"]').click();
+     await toggle.check();await page.locator('[data-close="settings-dialog"]').click();
      await openSettings();assert.equal(await toggle.isChecked(),true);
      await toggle.scrollIntoViewIfNeeded();fs.mkdirSync('.tools/start-in-tray',{recursive:true});await page.screenshot({path:'.tools/start-in-tray/settings.png'});
     }

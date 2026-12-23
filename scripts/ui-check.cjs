@@ -32,7 +32,7 @@ const fs=require('node:fs'),http=require('node:http'),assert=require('node:asser
   assert.equal(await page.evaluate(async()=>{let changes=0;const observer=new MutationObserver(list=>changes+=list.length);observer.observe(document.querySelector('#history-list'),{childList:true});for(const id of ['images','files'])document.querySelector(`[data-view=${id}]`).click();document.querySelector('#main-mode-translate').click();await new Promise(resolve=>setTimeout(resolve));observer.disconnect();return changes;}),0);
   await page.locator('#app-menu-toggle').click();await page.locator('#theme-toggle').click();await page.locator('#toast').waitFor();await page.locator('#toast').evaluate(el=>el.hidden=true);
   await page.locator('#clear').click();await page.waitForTimeout(250);await page.screenshot({path:'docs/screenshots/dark.png',fullPage:true});
-  const darkPalette=await page.evaluate(()=>({background:getComputedStyle(document.body).backgroundColor,ink:getComputedStyle(document.body).color,result:getComputedStyle(document.querySelector('.result-panel')).backgroundColor,line:getComputedStyle(document.querySelector('.translation-workspace')).borderTopColor,action:getComputedStyle(document.querySelector('#settings-form .primary-button')).backgroundColor}));
+  const darkPalette=await page.evaluate(()=>({background:getComputedStyle(document.body).backgroundColor,ink:getComputedStyle(document.body).color,result:getComputedStyle(document.querySelector('.result-panel')).backgroundColor,line:getComputedStyle(document.querySelector('.translation-workspace')).borderTopColor,action:getComputedStyle(document.querySelector('#quick-replace')).backgroundColor}));
   await page.goto(base+'/?overlay=1');assert.equal(await page.locator('#app').isVisible(),false);assert.equal(await page.locator('#quick').isVisible(),true);
   assert.equal(await page.locator('#quick-original').count(),0,'Quick Assist must show only the result');
   assert.equal(await page.locator('#quick-write-style').count(),0,'Write settings belong in the full app');
@@ -63,33 +63,37 @@ const fs=require('node:fs'),http=require('node:http'),assert=require('node:asser
   await page.setViewportSize({width:1180,height:800});await page.goto(base);await page.waitForFunction(()=>window.testCalls.some(x=>x.name==='bootstrap'));
   await page.locator('#app-menu-toggle').click();assert.equal(await page.locator('#app-version').textContent(),'Version 9.9.9');await page.screenshot({path:process.env.UI_MENU_SHOT||'/tmp/menu.png'});await page.locator('#app-menu-toggle').click();
   await page.locator('#app-menu-toggle').click();await page.locator('#settings-open').click();
-  // Google services: key per service, Write and documents chosen apart, Gemini model only when used.
-  assert.equal(await page.locator('#gemini-settings').isHidden(),true);
-  await page.locator('#provider').selectOption('gemini');assert.equal(await page.locator('#gemini-settings').isVisible(),true);
-  await page.locator('#key-service').selectOption('gemini');assert.equal(await page.locator('#key-status').innerText(),'Kein Key gespeichert.');
-  await page.locator('#api-key').fill('test-key');await page.locator('#key-save').click();
+  // Google services: key per service, Write and documents chosen apart, a note while a chosen service has no key. Every change saves itself.
+  const section=name=>page.locator(`.settings-nav [data-section=${name}]`).click();
+  const saved=()=>page.evaluate(()=>window.testCalls.filter(x=>x.name==='save_settings').at(-1)?.args.config);
+  const closeSettings=()=>page.locator('[data-close="settings-dialog"]').click();
+  await section('services');await page.locator('#provider').selectOption('web');assert.equal(await page.locator('#key-missing').isHidden(),true);
+  assert.equal(await page.locator('#write-provider').inputValue(),'web','Write follows the text service while not chosen separately');
+  await page.locator('#provider').selectOption('gemini');assert.match(await page.locator('#key-missing').innerText(),/Google Gemini/);assert.equal(await page.locator('#settings-saved').isVisible(),true);
+  await page.locator('#key-missing button').click();
+  await page.locator('#key-gemini').fill('test-key');await page.locator('#key-gemini').blur();
   assert.deepEqual(await page.evaluate(()=>window.testCalls.filter(x=>x.name==='save_api_key').at(-1).args),{key:'test-key',service:'gemini'});
-  await page.locator('#write-provider').selectOption('gemini');await page.locator('#document-provider').selectOption('google');
-  await page.locator('#settings-form .primary-button').click();await page.locator('#settings-dialog').waitFor({state:'hidden'});
-  const googleSaved=await page.evaluate(()=>window.testCalls.filter(x=>x.name==='save_settings').at(-1).args.config);
+  assert.equal(await page.locator('[data-key=gemini] [data-key-status]').innerText(),'✓ Key im Schlüsselspeicher vorhanden.');assert.equal(await page.locator('#key-gemini').inputValue(),'');
+  await section('services');await page.locator('#write-provider').selectOption('gemini');await page.locator('#document-provider').selectOption('google');
+  const googleSaved=await saved();
   assert.deepEqual([googleSaved.provider,googleSaved.write_provider,googleSaved.document_provider,googleSaved.gemini_model],['gemini','gemini','google','gemini-3.5-flash-lite']);
   assert.match(await page.locator('#char-count').innerText(),/15[.,]000/);
-  await page.locator('#app-menu-toggle').click();await page.locator('#settings-open').click();
-  assert.equal(await page.locator('#key-service').inputValue(),'gemini');assert.equal(await page.locator('#key-status').innerText(),'✓ Key im Schlüsselspeicher vorhanden.');
-  assert.equal(await page.locator('#azure-settings').isHidden(),true);
-  await page.locator('#document-provider').selectOption('azure');assert.equal(await page.locator('#azure-settings').isVisible(),true);
-  await page.locator('#azure-region').fill('West Europe');await page.locator('#settings-form .primary-button').click();await page.locator('#settings-dialog').waitFor({state:'hidden'});
-  const azureSaved=await page.evaluate(()=>window.testCalls.filter(x=>x.name==='save_settings').at(-1).args.config);
-  assert.deepEqual([azureSaved.document_provider,azureSaved.azure_region],['azure','westeurope']);
-  await page.locator('#app-menu-toggle').click();await page.locator('#settings-open').click();
-  for(const id of ['provider','write-provider','document-provider'])await page.locator('#'+id).selectOption('api');
+  // An invalid value is refused and not saved; Escape still saves the field being edited.
+  await section('keys');await page.locator('#gemini-model').fill('');await page.locator('#gemini-model').blur();assert.equal((await saved()).gemini_model,'gemini-3.5-flash-lite');
+  await page.locator('#azure-region').fill('West Europe');await page.keyboard.press('Escape');await page.locator('#settings-dialog').waitFor({state:'hidden'});await page.waitForTimeout(50);
+  assert.deepEqual([(await saved()).azure_region,(await saved()).document_provider],['westeurope','google']);
+  await page.locator('#app-menu-toggle').click();await page.locator('#settings-open').click();assert.equal(await page.locator('#gemini-model').inputValue(),'gemini-3.5-flash-lite');
+  await section('general');await page.locator('#main-width').fill('100');await page.locator('#main-width').blur();assert.equal((await saved()).main_size.width,1140);
+  await page.locator('#main-width').fill('900');await page.locator('#main-width').blur();assert.deepEqual((await saved()).main_size,{width:900,height:760});
+  await section('services');for(const id of ['provider','write-provider','document-provider'])await page.locator('#'+id).selectOption('api');
+  await section('quick');
   // The shortcut field records combinations and refuses ones that would break typing.
   const shortcut=page.locator('#shortcut');assert.equal(await shortcut.inputValue(),'');
   for(const [keys,value] of [['Control+d',''],['d',''],['Control+Alt+o','Ctrl+Alt+O'],['Shift+F5','Ctrl+Alt+O'],['Alt+Shift+Digit7','Alt+Shift+7'],['Control+F9','Ctrl+F9'],['Meta+Space','Super+Space'],['Control+Alt+d','Ctrl+Alt+D']]){await shortcut.press(keys);assert.equal(await shortcut.inputValue(),value,keys);}
   await page.screenshot({path:process.env.UI_SHORTCUT_SHOT||'/tmp/shortcut.png'});
-  await page.locator('#settings-form .primary-button').click();await page.locator('#settings-dialog').waitFor({state:'hidden'});await page.locator('#toast').evaluate(el=>el.hidden=true);
+  await closeSettings();await page.locator('#toast').evaluate(el=>el.hidden=true);
   assert.equal(await page.evaluate(()=>window.testCalls.filter(x=>x.name==='save_settings').at(-1).args.config.selection_shortcut),'Ctrl+Alt+D');
-  await page.locator('#app-menu-toggle').click();await page.locator('#settings-open').click();assert.equal(await shortcut.inputValue(),'Ctrl+Alt+D');await page.locator('#shortcut-clear').click();assert.equal(await shortcut.inputValue(),'');await page.locator('[data-close="settings-dialog"]').click();
+  await page.locator('#app-menu-toggle').click();await page.locator('#settings-open').click();assert.equal(await shortcut.inputValue(),'Ctrl+Alt+D');await page.locator('#shortcut-clear').click();assert.equal(await shortcut.inputValue(),'');assert.equal((await saved()).selection_shortcut,'');await page.locator('[data-close="settings-dialog"]').click();
   await page.locator('#source-text').fill('Hello');
   assert.equal(await page.evaluate(()=>window.testCalls.filter(x=>x.name==='translate').length),0);
   await page.keyboard.press('Control+Enter');await page.waitForTimeout(200);
@@ -141,7 +145,7 @@ const fs=require('node:fs'),http=require('node:http'),assert=require('node:asser
   const referencePage=await referenceDpi.newPage();await referencePage.addInitScript(nativeMock);await referencePage.goto(base+'/?overlay=1');await referencePage.waitForFunction(()=>window.testCalls.some(x=>x.name==='bootstrap'));
   await referencePage.evaluate(()=>window.listeners['quick-text']({payload:'Das ist ein gute Idee.'}));
   const referenceShot=await referencePage.screenshot({path:'docs/screenshots/write-quick-150.png'});assert.equal(referenceShot.readUInt32BE(16),738);assert.equal(referenceShot.readUInt32BE(20),438);await referenceDpi.close();
-  const setPolicy=async value=>{await page.goto(base);await page.waitForFunction(()=>window.testCalls.some(x=>x.name==='bootstrap'));await page.locator('#app-menu-toggle').click();await page.locator('#settings-open').click();await page.locator('#quick-mode-policy').selectOption(value);await page.locator('#settings-form button[type="submit"]').click();await page.goto(base+'/?overlay=1');await page.waitForFunction(()=>window.testCalls.some(x=>x.name==='bootstrap'));};
+  const setPolicy=async value=>{await page.goto(base);await page.waitForFunction(()=>window.testCalls.some(x=>x.name==='bootstrap'));await page.locator('#app-menu-toggle').click();await page.locator('#settings-open').click();await section('quick');await page.locator('#quick-mode-policy').selectOption(value);await page.goto(base+'/?overlay=1');await page.waitForFunction(()=>window.testCalls.some(x=>x.name==='bootstrap'));};
   await page.locator('#quick-mode-translate').click();await page.waitForTimeout(200);await hotkey();assert.equal(await page.locator('#quick-mode-translate').getAttribute('aria-selected'),'true');
   await setPolicy('always_write');
   await hotkey();assert.equal(await page.locator('#quick-mode-write').getAttribute('aria-selected'),'true');
@@ -164,8 +168,7 @@ const fs=require('node:fs'),http=require('node:http'),assert=require('node:asser
   await page.setViewportSize({width:1180,height:800});await page.goto(base);await page.waitForFunction(()=>window.testCalls.some(x=>x.name==='bootstrap'));
   await page.locator('#app-menu-toggle').click();await page.locator('#settings-open').click();
   for(const position of ['mouse_cursor','centered','remember_last']) {
-    await page.locator('#quick-position-policy').selectOption(position);
-    await page.locator('#settings-form button[type="submit"]').click();
+    await section('quick');await page.locator('#quick-position-policy').selectOption(position);await page.waitForFunction(value=>window.testCalls.at(-1).args?.config?.quick_position_policy===value,position);
     await page.reload();await page.waitForFunction(()=>window.testCalls.some(x=>x.name==='bootstrap'));
     await page.locator('#app-menu-toggle').click();await page.locator('#settings-open').click();assert.equal(await page.locator('#quick-position-policy').inputValue(),position);
   }
@@ -183,7 +186,7 @@ const fs=require('node:fs'),http=require('node:http'),assert=require('node:asser
     assert.equal(await page.locator('#source-text').inputValue(),'Einstellungen');assert.equal(await page.locator('#result-text').inputValue(),'Kopieren');
     if(locale==='ja')await page.screenshot({path:'docs/screenshots/settings-japanese.png'});
   }
-  await page.locator('#settings-form button[type="submit"]').click();assert.equal(await page.locator('#result-text').inputValue(),'Kopieren');await page.reload();await page.waitForFunction(()=>window.testCalls.some(x=>x.name==='bootstrap'));assert.equal(await page.locator('html').getAttribute('lang'),'it');
+  await closeSettings();assert.equal(await page.locator('#result-text').inputValue(),'Kopieren');await page.reload();await page.waitForFunction(()=>window.testCalls.some(x=>x.name==='bootstrap'));assert.equal(await page.locator('html').getAttribute('lang'),'it');
   await page.goto(base+'/?overlay=1');await page.setViewportSize({width:492,height:292});await page.waitForFunction(()=>window.testCalls.some(x=>x.name==='bootstrap'));await hotkey();assert.equal(await page.locator('#quick-copy').innerText(),'Copia');assert.equal(await page.locator('#quick-write-style').count(),0);assert.equal(await page.locator('#quick-replace').innerText(),'Sostituisci');
   // Swapping never leaves the same language on both sides, also after a result in another language than the target.
   await page.goto(base);await page.waitForFunction(()=>window.testCalls.some(x=>x.name==='bootstrap'));

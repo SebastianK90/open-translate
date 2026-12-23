@@ -23,7 +23,7 @@ Download the Windows EXE or Linux AppImage from [Releases](https://github.com/Se
 
 **The app starts in the tray by default.** Open the main window from the tray menu. Disable **Start in tray** in Settings to show the main window on future launches. The preference takes effect on the next application start.
 
-Choose a provider in Settings. Official API translation requires your own DeepL API key, stored in the operating system's credential store. The experimental web provider requires no API key but uses an undocumented service interface and may stop working. Write availability depends on the selected service and account permissions.
+The app starts with the experimental DeepL web provider, which needs no key. Choose another provider in Settings, where every change is saved at once. Official API translation requires your own DeepL API key, stored in the operating system's credential store. The experimental web provider requires no API key but uses an undocumented service interface and may stop working. Write availability depends on the selected service and account permissions.
 
 Text translation, Write and documents each have their own service setting:
 
@@ -46,7 +46,7 @@ Quick Assist shortcuts:
 | Windows / Linux X11 (such as Cinnamon on Linux Mint) | Select text, hold Ctrl and press C twice. Uses clipboard text. |
 | All of these, and GNOME 48+, KDE Plasma and Cinnamon 6.8 under Wayland | Select text and press the shortcut from Settings (**Shortcut for selected text**). Linux starts with **Ctrl+Alt+D**, Windows without one. |
 
-Click the field in Settings and press the combination: Super with any key, Ctrl or Alt with a function key, or two modifiers with a letter, digit or Space. It applies as soon as you save. The status line at the bottom of the main window shows the active shortcut, or why it is not available.
+Click the field in Settings and press the combination: Super with any key, Ctrl or Alt with a function key, or two modifiers with a letter, digit or Space. It applies at once. The status line at the bottom of the main window shows the active shortcut, or why it is not available.
 
 - **GNOME and KDE under Wayland** ask you once to allow the shortcut, and again when you change it. They only accept apps with a menu entry, so the app creates `~/.local/share/applications/dev.local.open-translate.desktop` with its icon and keeps it pointed at the AppImage. An entry you wrote yourself is left alone.
 - **Cinnamon under Wayland** offers apps no shortcuts of their own. The app adds the entry "Translate selected text" to Cinnamon's custom shortcuts instead and removes it when you clear the field.

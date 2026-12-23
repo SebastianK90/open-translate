@@ -6,11 +6,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderMode {
     /// Official DeepL API; the key decides between the free and paid endpoint.
-    #[default]
     #[serde(alias = "api_free", alias = "api_pro")]
     Api,
     Web,
@@ -132,7 +131,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            provider: ProviderMode::Api,
+            provider: ProviderMode::Web,
             write_provider: None,
             document_provider: None,
             gemini_model: DEFAULT_GEMINI_MODEL.into(),
@@ -565,11 +564,8 @@ mod tests {
             let config: Config = toml::from_str(&format!("provider = '{legacy}'")).unwrap();
             assert_eq!(config.provider, ProviderMode::Api);
         }
-        assert!(
-            toml::to_string(&Config::default())
-                .unwrap()
-                .contains("provider = \"api\"")
-        );
+        // New installations need no key.
+        assert_eq!(Config::default().provider, ProviderMode::Web);
     }
     #[test]
     fn window_sizes_default_persist_and_reject_out_of_range_values() {

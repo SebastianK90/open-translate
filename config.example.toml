@@ -1,6 +1,6 @@
 # The actual storage location is resolved through directories::ProjectDirs.
 # API keys belong exclusively in the operating system's credential store.
-provider = "api" # api | web | google | gemini | azure; the DeepL API key selects the free or paid server
+provider = "web" # api | web | google | gemini | azure; the DeepL API key selects the free or paid server
 source = "AUTO"
 target = "DE"
 theme = "light" # light | dark | system

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.1.58 — 2026-12-23
+
+- Settings are arranged in four sections (General, Services, API keys, Quick Assist), each on one page. Every change is saved at once; there is no button to apply them any more.
+- API keys: one line per service shows whether its key is saved. If a chosen service has no key yet, the Services section says so and leads there.
+- New installations start with the experimental DeepL web provider, which needs no API key. Saved settings stay as they are.
+
 ## 0.1.57 — 2026-12-23
 
 - A text is never translated into its own language any more, such as German to German. Swapping the languages could save the same language on both sides, and automatic detection stayed off from then on; settings saved that way are repaired. After a swap, automatic detection stays on.
