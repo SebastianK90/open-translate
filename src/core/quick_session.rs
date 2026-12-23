@@ -52,7 +52,7 @@ pub fn verify_selection(
         return Err("This Quick Assist session is no longer current.");
     }
     if original != observed || original.is_empty() {
-        return Err("The original selection has changed. Press Ctrl+C+C again.");
+        return Err("The original selection has changed. Select the text again.");
     }
     Ok(())
 }

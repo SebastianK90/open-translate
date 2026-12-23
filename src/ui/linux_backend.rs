@@ -103,6 +103,19 @@ fn prefer_x11(desktop: Option<&str>, wayland: bool, x11: bool, requested: Option
         && desktop.is_some_and(|value| value.split(':').any(|d| d.eq_ignore_ascii_case("KDE")))
 }
 
+/// X11 window managers refuse the focus to a window whose last input is older than that of
+/// the active one, which `set_focus` runs into. The current time makes it a new request.
+pub(super) fn focus(window: &tauri::WebviewWindow) {
+    let owner = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Ok(gtk) = owner.gtk_window() else { return };
+        match gtk.window().and_downcast::<gdkx11::X11Window>() {
+            Some(x11) => gtk.present_with_time(gdkx11::x11_get_server_time(&x11)),
+            None => gtk.present(),
+        }
+    });
+}
+
 /// Whether to keep WebKit from handing its pictures to the X server as GPU buffers. In a
 /// plain X11 session with DRI3 the window can keep showing an old picture: tabs and the menu
 /// react, but nothing is seen of it (Linux Mint). A variable set by the user wins.

@@ -338,7 +338,7 @@ fn close_expected(app: &tauri::AppHandle, refocus: bool, expected: Option<u64>, 
             if dismiss_quick {
                 let _ = quick.hide();
             } else if refocus {
-                let _ = quick.set_focus();
+                super::focus(&quick);
             }
         }
     });

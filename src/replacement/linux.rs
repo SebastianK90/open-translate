@@ -1,7 +1,7 @@
 //! Linux: gives the focus back to the window the text came from and presses Ctrl+V there.
 //! X11 allows that directly; Wayland desktops only through their remote desktop portal,
-//! which asks once. Unlike on Windows there is no Ctrl+C to check the selection first: it
-//! would interrupt the program running in a terminal.
+//! which asks once. The selection is checked through PRIMARY, not with Ctrl+C as on Windows:
+//! that would interrupt the program running in a terminal.
 use super::Target;
 use crate::hotkey::linux::keycodes;
 use ashpd::desktop::{
@@ -60,16 +60,37 @@ pub fn capture() -> Option<Target> {
 
 pub fn replace(
     target: Target,
-    _original: &str,
+    original: &str,
     text: String,
     current: impl Fn() -> bool,
 ) -> Result<(), String> {
+    if selected(original) == Some(false) {
+        return Err("The original selection has changed. Select the text again.".into());
+    }
     crate::clipboard::write_text(text).map_err(|e| e.to_string())?;
     match target.window {
         Some(window) => X11::new()
             .map_err(|e| e.to_string())?
             .paste(window, current),
         None => tauri::async_runtime::block_on(paste_through_portal(current)),
+    }
+}
+
+/// Whether exactly this text is selected; none when the selection cannot be read.
+pub fn selected(text: &str) -> Option<bool> {
+    let selection = crate::clipboard::read_selection().ok()?;
+    Some(selection.split_whitespace().eq(text.split_whitespace()))
+}
+
+/// Waits until no mouse button is held. A window opening while text is being selected takes
+/// the mouse away, and the program goes on selecting or loses the selection. X11 only.
+pub async fn mouse_released(current: impl Fn() -> bool) {
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        return;
+    }
+    let Ok(x11) = X11::new() else { return };
+    while x11.held(KeyButMask::BUTTON1) && current() {
+        tokio::time::sleep(Duration::from_millis(30)).await;
     }
 }
 
@@ -98,16 +119,17 @@ impl X11 {
         self.property(self.root, "_NET_ACTIVE_WINDOW", AtomEnum::WINDOW)
             .filter(|window| *window != x11rb::NONE)
     }
-    fn modifiers_down(&self) -> bool {
-        let held = KeyButMask::SHIFT | KeyButMask::CONTROL | KeyButMask::MOD1 | KeyButMask::MOD4;
+    fn held(&self, keys: KeyButMask) -> bool {
         self.conn
             .query_pointer(self.root)
             .ok()
             .and_then(|cookie| cookie.reply().ok())
-            .is_some_and(|pointer| u16::from(pointer.mask) & u16::from(held) != 0)
+            .is_some_and(|pointer| u16::from(pointer.mask) & u16::from(keys) != 0)
     }
     fn paste(&self, window: u32, current: impl Fn() -> bool) -> Result<(), String> {
-        if !wait(800, || !self.modifiers_down()) {
+        let modifiers =
+            KeyButMask::SHIFT | KeyButMask::CONTROL | KeyButMask::MOD1 | KeyButMask::MOD4;
+        if !wait(800, || !self.held(modifiers)) {
             return Err("Release all modifier keys and choose Replace again.".into());
         }
         let activate = || -> Option<()> {

@@ -15,7 +15,7 @@ pub struct Target {
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{capture, detect_portal, replace};
+pub use linux::{capture, detect_portal, mouse_released, replace, selected};
 
 #[cfg(target_os = "windows")]
 mod windows {
@@ -169,7 +169,7 @@ mod windows {
         let mut selected = None;
         while start.elapsed() < Duration::from_millis(1000) {
             if !active(target) || !current() {
-                return Err("The original selection has changed. Press Ctrl+C+C again.".into());
+                return Err("The original selection has changed. Select the text again.".into());
             }
             let sequence = unsafe { GetClipboardSequenceNumber() };
             if sequence != before {
@@ -194,7 +194,7 @@ mod windows {
         crate::clipboard::write_text(text).map_err(|e| e.to_string())?;
         // Commit only with the same foreground, focused control, and quick session.
         if !active(target) || !current() || modifiers_down() {
-            return Err("The original selection has changed. Press Ctrl+C+C again.".into());
+            return Err("The original selection has changed. Select the text again.".into());
         }
         chord(0x56)
     }

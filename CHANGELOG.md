@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.1.61 — 2026-12-23
+
+- Linux Mint and other X11 desktops: Quick Assist waits until the mouse button is released before it opens. Opening in the middle of selecting could change the selection, so Replace replaced only a part.
+- X11: Quick Assist always gets the keyboard. From the second time on the window manager often refused it, so keys went to the program behind and Escape did nothing.
+- Linux: Replace checks that the same text is still selected and otherwise changes nothing.
+- Escape closes Quick Assist every time, not only every other time.
+
 ## 0.1.60 — 2026-12-23
 
 - **Replace** in Quick Assist works on Linux: in X11 sessions (such as Cinnamon on Linux Mint), and under Wayland on GNOME and KDE Plasma, which ask for permission the first time. Cinnamon under Wayland does not let apps press keys, so the button stays disabled there.

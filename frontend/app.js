@@ -391,7 +391,10 @@ if(!isOverlay)document.addEventListener('keydown',e=>{if(!e.ctrlKey||e.altKey||e
  if(e.shiftKey&&key==='s'&&!$('swap').disabled){e.preventDefault();swap();}
  else if(e.shiftKey&&key==='c'&&!$('copy').disabled){e.preventDefault();$('copy').click();}
  else if(!e.shiftKey&&key==='l'){e.preventDefault();$('target-language').click();}});
-document.addEventListener('keydown',e=> {if(e.key==='Escape' && isOverlay && !document.querySelector('dialog[open]')){if(quickLanguageOpen)invoke('close_language_popup').catch(()=>{});else invoke('hide_quick').catch(()=>{});}if(e.ctrlKey && e.key==='Enter' && !isOverlay && !document.querySelector('dialog[open]')){e.preventDefault();doTranslate();}});
+// Hide only once the key is up again: a window that misses the release ignores the next Escape.
+let escapeCloses=false;
+document.addEventListener('keyup',e=>{if(e.key!=='Escape'||!escapeCloses)return;escapeCloses=false;invoke(quickLanguageOpen?'close_language_popup':'hide_quick').catch(()=>{});});
+document.addEventListener('keydown',e=> {if(e.key==='Escape')escapeCloses=isOverlay && !document.querySelector('dialog[open]');if(e.ctrlKey && e.key==='Enter' && !isOverlay && !document.querySelector('dialog[open]')){e.preventDefault();doTranslate();}});
 
 function loadTranslation(payload) {const [request,translation,mode]=payload;cancelMain();generation++;mainMode=mode||'translate';if(mainMode==='write'){config.write_language=request.target;config.write_style=selectedStyle(request.style);}else{config.source=request.source;config.target=request.target;}$('source-text').value=request.text;showResult(translation);syncLabels();count();setView('translate');if(!translation)scheduleMain(true);}
 

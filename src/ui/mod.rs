@@ -513,7 +513,7 @@ async fn replace_selection(
         && let Some(window) = app.get_webview_window("quick")
     {
         let _ = window.show();
-        let _ = window.set_focus();
+        focus(&window);
     }
     result
 }
@@ -657,7 +657,7 @@ fn show_main(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
-        let _ = w.set_focus();
+        focus(&w);
     }
 }
 pub fn set_hotkey_status(app: &tauri::AppHandle, message: &str) {
@@ -716,6 +716,9 @@ fn quick_from_reader(app: tauri::AppHandle, read: fn() -> anyhow::Result<String>
                 }
             }
         }
+        // Quick Assist must not open in the middle of selecting with the mouse.
+        #[cfg(target_os = "linux")]
+        crate::replacement::mouse_released(current).await;
         let text = quick_reader::read(read, retry, current).await;
         if !current() {
             return;
@@ -725,7 +728,8 @@ fn quick_from_reader(app: tauri::AppHandle, read: fn() -> anyhow::Result<String>
             Ok(Some(text)) => {
                 // The clipboard can hold anything; only the selection can be replaced.
                 #[cfg(target_os = "linux")]
-                let target = target.filter(|_| !retry || is_selected(&text));
+                let target =
+                    target.filter(|_| !retry || crate::replacement::selected(&text) == Some(true));
                 if current()
                     && let Some(state) = app.try_state::<AppState>()
                     && let Ok(mut saved) = state.quick_text.lock()
@@ -760,7 +764,7 @@ fn quick_from_reader(app: tauri::AppHandle, read: fn() -> anyhow::Result<String>
                     }
                     let _ = w.show();
                     if current() {
-                        let _ = w.set_focus();
+                        focus(&w);
                     }
                 }
             }
@@ -776,10 +780,12 @@ fn quick_from_reader(app: tauri::AppHandle, read: fn() -> anyhow::Result<String>
     });
 }
 
-#[cfg(target_os = "linux")]
-fn is_selected(text: &str) -> bool {
-    crate::clipboard::read_selection()
-        .is_ok_and(|selection| selection.split_whitespace().eq(text.split_whitespace()))
+/// Shows the window in front and gives it the keyboard.
+fn focus(window: &tauri::WebviewWindow) {
+    #[cfg(target_os = "linux")]
+    linux_backend::focus(window);
+    #[cfg(not(target_os = "linux"))]
+    let _ = window.set_focus();
 }
 
 fn position_quick(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
