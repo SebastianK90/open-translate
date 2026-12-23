@@ -291,7 +291,7 @@ export const messages = [
 ['Dunkel','Dark','Tmavý','Sombre','ダーク','Scuro'],
 ['System','System','Systém','Système','システム設定','Sistema'],
 ['Doppelt kopieren','Double-copy timing','Interval dvojího kopírování','Délai du double copier','2 回コピーの間隔','Intervallo doppia copia'],
-['Zuletzt verwendeten Modus merken','Remember the last mode','Pamatovat si poslední režim','Mémoriser le dernier mode','前回のモードを記憶','Ricorda l’ultima modalità'],
+['Letzten Modus merken','Remember the last mode','Pamatovat si poslední režim','Mémoriser le dernier mode','前回のモードを記憶','Ricorda l’ultima modalità'],
 ['Immer Translate','Always Translate','Vždy překlad','Toujours Traduire','常に翻訳','Sempre Traduci'],
 ['Immer Write','Always Write','Vždy Write','Toujours Write','常に Write','Sempre Write'],
 ['Übersetzungsverlauf lokal speichern','Save history locally','Ukládat historii místně','Enregistrer l’historique localement','履歴を端末に保存','Salva cronologia sul dispositivo'],
