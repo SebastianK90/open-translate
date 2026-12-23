@@ -82,12 +82,13 @@ fn translate_in_batches(
     bytes: Vec<u8>,
     extension: &str,
     provider: &dyn TranslationProvider,
-    template: &TranslationRequest,
+    mut template: TranslationRequest,
+    ui_language: &str,
     runtime: &tokio::runtime::Handle,
     cancel: &AtomicBool,
     deadline: Option<tokio::time::Instant>,
     progress: impl Fn(usize, usize, usize),
-) -> anyhow::Result<(Vec<u8>, usize)> {
+) -> anyhow::Result<(Vec<u8>, usize, String)> {
     let mut cache = HashMap::new();
     let mut cache_bytes = 0usize;
     let mut completed = 0;
@@ -121,6 +122,31 @@ fn translate_in_batches(
         },
         &mut stop,
     )?;
+    // A batch does not tell the language of its texts, so a sample does. As in the text
+    // view, a document already in the target language goes to another one.
+    if template.source == "AUTO"
+        && let Some(longest) = pending.iter().max_by_key(|text| text.len())
+    {
+        let sample = TranslationRequest {
+            text: longest.chars().take(200).collect(),
+            ..template.clone()
+        };
+        let detected = runtime.block_on(provider_with_limits(
+            async {
+                provider
+                    .translate(&sample)
+                    .await
+                    .map_err(anyhow::Error::from)
+            },
+            cancel,
+            deadline,
+        ))?;
+        if let Some(target) =
+            crate::core::fallback_target(&detected.detected_source, &template.target, ui_language)
+        {
+            template.target = target;
+        }
+    }
     let (mut start, mut sent_characters) = (0, 0);
     while start < pending.len() {
         let (mut end, mut size) = (start, 0);
@@ -136,7 +162,7 @@ fn translate_in_batches(
         let results = runtime.block_on(provider_with_limits(
             async {
                 provider
-                    .translate_many(template, batch)
+                    .translate_many(&template, batch)
                     .await
                     .map_err(anyhow::Error::from)
             },
@@ -194,7 +220,7 @@ fn translate_in_batches(
         },
         &mut stop,
     )?;
-    Ok((output, completed))
+    Ok((output, completed, template.target))
 }
 
 /// An empty translation (a lone footnote, a name DeepL drops) keeps the source text
@@ -303,16 +329,11 @@ pub async fn translate_document(
     let runtime = tokio::runtime::Handle::current();
     let worker_app = app.clone();
     let worker_id = id.clone();
-    let output_name = format!(
-        "{}_{}.{}",
-        PathBuf::from(&name)
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy(),
-        target,
-        extension
-    );
-    let worker_name = output_name.clone();
+    let stem = PathBuf::from(&name)
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
     tokio::task::spawn_blocking(move || -> anyhow::Result<Completed> {
         let _reservation = reservation;
         let deadline = (extension == "pdf")
@@ -328,15 +349,20 @@ pub async fn translate_document(
         let provider = service.get();
         let template = TranslationRequest {
             text: String::new(),
-            source: source.clone(),
-            target: target.clone(),
+            source: if crate::core::same_language(&source, &target) {
+                "AUTO".into()
+            } else {
+                source
+            },
+            target,
             style: WritingStyle::Default,
         };
-        let (output, completed) = translate_in_batches(
+        let (output, completed, target) = translate_in_batches(
             bytes,
             &extension,
             provider,
-            &template,
+            template,
+            &config.ui_language,
             &runtime,
             &cancel,
             deadline,
@@ -362,6 +388,7 @@ pub async fn translate_document(
             "Output document is too large."
         );
         let bytes = output.len();
+        let worker_name = format!("{stem}_{target}.{extension}");
         *lock(&worker_app.state::<Jobs>().output).map_err(anyhow::Error::msg)? =
             Some((worker_id.clone(), worker_name.clone(), output));
         Ok(Completed {
@@ -665,11 +692,12 @@ mod tests {
         let paragraph = format!("<w:p><w:r><w:t>{}</w:t></w:r></w:p>", "wort ".repeat(800));
         let provider = Counting::default();
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let (_, completed) = translate_in_batches(
+        let (_, completed, _) = translate_in_batches(
             docx(&paragraph.repeat(100)),
             "docx",
             &provider,
-            &template(),
+            template(),
+            "de",
             runtime.handle(),
             &AtomicBool::new(false),
             None,
@@ -689,7 +717,8 @@ mod tests {
                 docx(&different),
                 "docx",
                 &provider,
-                &template(),
+                template(),
+                "de",
                 runtime.handle(),
                 &AtomicBool::new(false),
                 None,
@@ -714,11 +743,12 @@ mod tests {
         };
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let reports = std::sync::Mutex::new(Vec::new());
-        let (output, completed) = translate_in_batches(
+        let (output, completed, _) = translate_in_batches(
             input,
             "docx",
             &provider,
-            &template,
+            template,
+            "de",
             runtime.handle(),
             &AtomicBool::new(false),
             None,
@@ -741,6 +771,34 @@ mod tests {
             xml.contains("ABSATZ XXX<") && !xml.contains("Absatz"),
             "{xml}"
         );
+    }
+    #[test]
+    fn a_document_already_in_the_target_language_goes_to_another_one() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        for (source, target, expected) in [
+            ("AUTO", "DE", "EN"),
+            ("AUTO", "FR", "FR"),
+            ("EN", "DE", "DE"),
+        ] {
+            let template = TranslationRequest {
+                source: source.into(),
+                target: target.into(),
+                ..template()
+            };
+            let (_, _, used) = translate_in_batches(
+                docx("<w:p><w:r><w:t>Hallo Welt</w:t></w:r></w:p>"),
+                "docx",
+                &Counting::default(),
+                template,
+                "de",
+                runtime.handle(),
+                &AtomicBool::new(false),
+                None,
+                |_, _, _| {},
+            )
+            .unwrap();
+            assert_eq!(used, expected);
+        }
     }
     #[test]
     fn empty_translations_keep_the_source_text() {

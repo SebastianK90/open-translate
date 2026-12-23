@@ -196,6 +196,12 @@ impl Config {
             QuickModePolicy::AlwaysWrite => WorkMode::Write,
         }
     }
+    /// Translating German to German makes no sense: such a source is detected instead.
+    pub fn detect_same_source(&mut self) {
+        if super::same_language(&self.source, &self.target) {
+            self.source = "AUTO".into();
+        }
+    }
     pub fn validate(&self) -> Result<()> {
         anyhow::ensure!(
             ["en", "de", "cs", "fr", "ja", "it"].contains(&self.ui_language.as_str()),
@@ -322,7 +328,8 @@ impl Storage {
                 {
                     table.insert("selection_shortcut".into(), old);
                 }
-                let config: Config = table.try_into().context("config.toml is invalid")?;
+                let mut config: Config = table.try_into().context("config.toml is invalid")?;
+                config.detect_same_source();
                 config.validate()?;
                 Ok(config)
             }
@@ -411,6 +418,22 @@ pub fn delete_key(name: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_saved_source_equal_to_the_target_is_detected_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage {
+            config: dir.path().join("config.toml"),
+            history: dir.path().join("history.json"),
+        };
+        for (source, expected) in [("DE", "AUTO"), ("EN-GB", "EN-GB")] {
+            std::fs::write(
+                &storage.config,
+                format!("source = \"{source}\"\ntarget = \"DE\"\n"),
+            )
+            .unwrap();
+            assert_eq!(storage.load_config().unwrap().source, expected);
+        }
+    }
     #[test]
     fn settings_and_history_of_the_old_app_name_are_copied_once() {
         let root = tempfile::tempdir().unwrap();

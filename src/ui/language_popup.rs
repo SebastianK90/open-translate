@@ -400,6 +400,7 @@ pub(super) fn choose(app: &tauri::AppHandle, revision: u64, code: String) -> Res
         } else {
             next.target = code;
         }
+        next.detect_same_source();
         state
             .storage
             .save_config(&next)

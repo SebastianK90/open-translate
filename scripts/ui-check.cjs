@@ -185,6 +185,13 @@ const fs=require('node:fs'),http=require('node:http'),assert=require('node:asser
   }
   await page.locator('#settings-form button[type="submit"]').click();assert.equal(await page.locator('#result-text').inputValue(),'Kopieren');await page.reload();await page.waitForFunction(()=>window.testCalls.some(x=>x.name==='bootstrap'));assert.equal(await page.locator('html').getAttribute('lang'),'it');
   await page.goto(base+'/?overlay=1');await page.setViewportSize({width:492,height:292});await page.waitForFunction(()=>window.testCalls.some(x=>x.name==='bootstrap'));await hotkey();assert.equal(await page.locator('#quick-copy').innerText(),'Copia');assert.equal(await page.locator('#quick-write-style').count(),0);assert.equal(await page.locator('#quick-replace').innerText(),'Sostituisci');
+  // Swapping never leaves the same language on both sides, also after a result in another language than the target.
+  await page.goto(base);await page.waitForFunction(()=>window.testCalls.some(x=>x.name==='bootstrap'));
+  const swapped=async(source,target,detected,resultTarget)=>{
+   await page.evaluate(([source,target,detected,resultTarget])=>window.listeners['load-translation']({payload:[{text:'a',source,target,style:'default'},detected?{text:'b',detected_source:detected,target:resultTarget}:null,'translate']}),[source,target,detected,resultTarget]);
+   await page.locator('#swap').click();const {config}=await page.evaluate(()=>window.testCalls.filter(x=>x.name==='save_settings').at(-1).args);return `${config.source}-${config.target}`;};
+  assert.equal(await swapped('AUTO','DE','DE','EN'),'AUTO-DE');assert.equal(await swapped('AUTO','DE','EN'),'AUTO-EN');assert.equal(await swapped('AUTO','DE','fr'),'AUTO-FR');
+  assert.equal(await swapped('AUTO','DE'),'AUTO-EN');assert.equal(await swapped('AUTO','EN'),'AUTO-DE');assert.equal(await swapped('EN','DE','EN'),'DE-EN');assert.equal(await swapped('DE','EN','EN','DE'),'DE-EN');
   assert.deepEqual(errors,[]);
   console.log('UI checks passed: six UI languages, localized settings/overlay/styles, persisted locale, unchanged user text, editor layout, styles, startup policies, races, safe rendering.');
  } finally {await browser.close();server.close();}

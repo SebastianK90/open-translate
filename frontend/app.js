@@ -29,7 +29,7 @@ let shareSupported=true;
 const shareController=createShareController({invoke,t,localizeError:localizedError,notify,isOverlay,getText:()=>result?.text});
 let capturingScreen=false;
 const speech=createSpeechController({invoke,enabled:native&&!isOverlay,t,changed:refreshSpeechButtons,failed:notify,voice:info=>{lastSpeechVoice=info;refreshSpeechStatus();}});
-const wordLookup=createWordLookup({invoke,t,localizeError:localizedError,error:notify,changed:value=>showResult(value),speak:(id,text,language)=>speech.speak(id,text,language),speechState:()=>speech.state(),stopSpeech:()=>speech.stop(),context:()=>({enabled:!isOverlay&&view==='translate'&&Boolean(result),source_enabled:!isOverlay&&mainMode==='translate'&&view==='translate',source_text:$('source-text').value,target_text:result?.text||'',source_language:mainMode==='write'?config.write_language:config.source==='AUTO'?(lastDetected||''):config.source,target_language:mainMode==='write'?config.write_language:config.target,mode:mainMode,style:effectiveStyle(),ui_language:config.ui_language})});
+const wordLookup=createWordLookup({invoke,t,localizeError:localizedError,error:notify,changed:value=>showResult(value),speak:(id,text,language)=>speech.speak(id,text,language),speechState:()=>speech.state(),stopSpeech:()=>speech.stop(),context:()=>({enabled:!isOverlay&&view==='translate'&&Boolean(result),source_enabled:!isOverlay&&mainMode==='translate'&&view==='translate',source_text:$('source-text').value,target_text:result?.text||'',source_language:mainMode==='write'?config.write_language:config.source==='AUTO'?(lastDetected||''):config.source,target_language:resultLanguage(),mode:mainMode,style:effectiveStyle(),ui_language:config.ui_language})});
 let wordLookupLocale=null;
 const mediaController=createMedia({invoke,t,notify,onView:setView,isNative:native,isOverlay,config:()=>({...config,sourceLabel:nameOf(config.source),targetLabel:nameOf(config.target)}),capture:()=>$('capture-screen').click(),onText:async text=>{const switching=selectMode('translate',true,false),token=generation;await switching;if(token!==generation)return;$('source-text').value=text;invalidate();scheduleMain(true);}});
 const headerController=createHeader({invoke,notify,isOverlay});
@@ -244,10 +244,11 @@ function renderLanguages() {
   $('language-list').replaceChildren(...options.map(([code])=> { const btn = document.createElement('button'); btn.className = 'language-option';btn.classList.toggle('selected',config[selectionSide] === code); const label = document.createElement('small');label.textContent = code;btn.append(document.createTextNode(nameOf(code)),label);btn.addEventListener('click', async()=> {config[selectionSide] = code;if(isOverlay)invalidateQuick();syncLabels();invalidate();$('language-dialog').close();try{await persist();if(isOverlay && quickOriginal) await translateQuick(quickOriginal);else if(!isOverlay)scheduleMain(true);}catch(e){notify(errorText(e));}});return btn; }));
 }
 async function swap() {
-  const source = config.source === 'AUTO' ? (lastDetected || 'EN') : config.source;
-  const sourceBase = source.toUpperCase();
-  config.source = config.target;
-  config.target = languages.some(([code])=>code===sourceBase) ? sourceBase : 'EN';
+  // The text can have gone to another language than the target (see `resultLanguage`).
+  // Automatic detection stays on, so the next text is not taken for the wrong language.
+  const automatic = config.source === 'AUTO', back = automatic || result?.target ? lastDetected?.toUpperCase() : config.source;
+  if (!automatic) config.source = resultLanguage();
+  config.target = languages.some(([code])=>code===back) ? back : config.target.startsWith('EN') ? 'DE' : 'EN';
   if (result) $('source-text').value = result.text;
   syncLabels(); invalidate();
   try { await persist();scheduleMain(true); } catch(e) {notify(errorText(e));}

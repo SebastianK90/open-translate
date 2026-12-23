@@ -103,7 +103,22 @@ fn prefer_x11(desktop: Option<&str>, wayland: bool, x11: bool, requested: Option
         && desktop.is_some_and(|value| value.split(':').any(|d| d.eq_ignore_ascii_case("KDE")))
 }
 
+/// Whether to keep WebKit from handing its pictures to the X server as GPU buffers. In a
+/// plain X11 session with DRI3 the window can keep showing an old picture: tabs and the menu
+/// react, but nothing is seen of it (Linux Mint). A variable set by the user wins.
+fn avoid_gpu_buffers(wayland: bool, requested: bool) -> bool {
+    !wayland && !requested
+}
+
 pub(super) fn configure() {
+    const GPU_BUFFERS_OFF: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
+    if avoid_gpu_buffers(
+        std::env::var_os("WAYLAND_DISPLAY").is_some(),
+        std::env::var_os(GPU_BUFFERS_OFF).is_some(),
+    ) {
+        // SAFETY: runs first in `run`, before any other thread exists.
+        unsafe { std::env::set_var(GPU_BUFFERS_OFF, "1") };
+    }
     if prefer_x11(
         std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref(),
         std::env::var_os("WAYLAND_DISPLAY").is_some(),
@@ -121,6 +136,13 @@ pub(super) fn configure() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_buffers_are_avoided_in_plain_x11_sessions_only() {
+        assert!(avoid_gpu_buffers(false, false));
+        assert!(!avoid_gpu_buffers(true, false));
+        assert!(!avoid_gpu_buffers(false, true));
+    }
 
     #[test]
     fn glib_string_variant_iterator_handles_both_directions_and_unicode() {

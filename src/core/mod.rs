@@ -119,14 +119,22 @@ pub struct Translation {
 /// Where to translate instead when automatic detection finds the text already written in
 /// the target language: the interface language, else English, else German.
 pub fn fallback_target(detected: &str, target: &str, ui_language: &str) -> Option<String> {
-    let base = |code: &str| code.split('-').next().unwrap_or("").to_ascii_uppercase();
-    if detected.is_empty() || base(detected) != base(target) {
+    if !same_language(detected, target) {
         return None;
     }
     [ui_language, "EN", "DE"]
         .iter()
-        .map(|code| base(code))
-        .find(|code| *code != base(target))
+        .find(|code| !same_language(code, target))
+        .map(|code| base_language(code))
+}
+
+fn base_language(code: &str) -> String {
+    code.split('-').next().unwrap_or("").to_ascii_uppercase()
+}
+
+/// Also true for two variants of one language, such as EN-GB and EN-US.
+pub fn same_language(a: &str, b: &str) -> bool {
+    base_language(a) == base_language(b)
 }
 
 #[cfg(test)]

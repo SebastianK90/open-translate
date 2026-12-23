@@ -169,7 +169,7 @@ async fn write(
 async fn process_text(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-    mut request: TranslationRequest,
+    request: TranslationRequest,
     mode: WorkMode,
     quick_session: Option<u64>,
 ) -> Result<Translation, String> {
@@ -194,29 +194,17 @@ async fn process_text(
     request.validate_for(mode_service)?;
     let service = Service::new(mode_service, &state.web, &state.api_client, &config);
     let provider = service.get();
-    let mut result = match mode {
-        WorkMode::Translate => provider.translate(&request).await,
-        WorkMode::Write => provider.write(&request).await,
+    let (request, result) = match mode {
+        WorkMode::Translate => {
+            crate::provider::translate_to_other_language(provider, request, &config.ui_language)
+                .await
+        }
+        WorkMode::Write => provider
+            .write(&request)
+            .await
+            .map(|result| (request, result)),
     }
     .map_err(|e| e.to_string())?;
-    // Only DeepL tells the language of a text. When automatic detection finds it already
-    // in the target language, the result is the text itself: translate it into another
-    // language instead.
-    if mode == WorkMode::Translate
-        && request.source.eq_ignore_ascii_case("AUTO")
-        && let Some(target) = crate::core::fallback_target(
-            &result.detected_source,
-            &request.target,
-            &config.ui_language,
-        )
-    {
-        request.target = target.clone();
-        result = provider
-            .translate(&request)
-            .await
-            .map_err(|e| e.to_string())?;
-        result.target = target;
-    }
     if let Some(id) = quick_session {
         lock(&state.quick_session)?.complete(id, request.clone(), result.clone(), mode);
     }
@@ -266,6 +254,7 @@ fn save_settings(
     let mut current = lock(&state.config)?;
     let mut config = scoped_settings(&current, config, window.label() == "quick");
     // Preference writes from another window must never revert a newly selected mode.
+    config.detect_same_source();
     config.last_mode = current.last_mode;
     config.instance_id = current.instance_id;
     config.quick_position = current.quick_position;

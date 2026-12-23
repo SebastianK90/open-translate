@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.1.57 — 2026-12-23
+
+- A text is never translated into its own language any more, such as German to German. Swapping the languages could save the same language on both sides, and automatic detection stayed off from then on; settings saved that way are repaired. After a swap, automatic detection stays on.
+- If a text comes back unchanged because it is not in the chosen source language, its language is detected and it goes to the other one.
+- Documents: with automatic detection, a file already in the target language is translated into the other language, as texts are.
+- Linux Mint and other X11 desktops: the window could keep showing an old picture, so tabs and the menu seemed dead. The app no longer hands its pictures to the X server as GPU buffers there. Setting `WEBKIT_DISABLE_DMABUF_RENDERER=0` brings the old behaviour back.
+
 ## 0.1.56 — 2026-12-22
 
 - Cinnamon: the shortcut also works in an X11 session after the app has been used in a Wayland session. The entry in Cinnamon's custom shortcuts blocked the key there.

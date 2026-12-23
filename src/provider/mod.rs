@@ -4,7 +4,7 @@ pub mod gemini;
 pub mod google;
 pub mod web;
 
-use crate::core::{Translation, TranslationRequest};
+use crate::core::{Translation, TranslationRequest, fallback_target, same_language};
 use async_trait::async_trait;
 use reqwest::{Client, Response};
 use serde::Deserialize;
@@ -52,6 +52,39 @@ pub trait TranslationProvider: Send + Sync {
         }
         Ok(out)
     }
+}
+
+/// Translates, but never into the language the text is already in: that goes to another
+/// language instead (see `fallback_target`). Returns the request that was used in the end.
+pub async fn translate_to_other_language(
+    provider: &dyn TranslationProvider,
+    mut request: TranslationRequest,
+    ui_language: &str,
+) -> Result<(TranslationRequest, Translation), ProviderError> {
+    if same_language(&request.source, &request.target) {
+        request.source = "AUTO".into();
+    }
+    let mut result = provider.translate(&request).await?;
+    // Unchanged: the text may not be in the chosen source language but in the target language.
+    if request.source != "AUTO" && result.text.trim() == request.text.trim() {
+        let automatic = TranslationRequest {
+            source: "AUTO".into(),
+            ..request.clone()
+        };
+        if let Ok(detected) = provider.translate(&automatic).await
+            && same_language(&detected.detected_source, &request.target)
+        {
+            (request, result) = (automatic, detected);
+        }
+    }
+    if request.source == "AUTO"
+        && let Some(target) = fallback_target(&result.detected_source, &request.target, ui_language)
+    {
+        request.target = target.clone();
+        result = provider.translate(&request).await?;
+        result.target = target;
+    }
+    Ok((request, result))
 }
 
 impl From<reqwest::Error> for ProviderError {
@@ -293,6 +326,74 @@ async fn decode_items(
             .translations
     };
     Ok(items)
+}
+
+#[cfg(test)]
+mod other_language_tests {
+    use super::*;
+    /// Knows "Hallo" (DE) and "Hello" (EN) and trusts a given source language, like DeepL.
+    #[derive(Default)]
+    struct TwoWords(std::sync::Mutex<Vec<String>>);
+    #[async_trait]
+    impl TranslationProvider for TwoWords {
+        async fn translate(&self, r: &TranslationRequest) -> Result<Translation, ProviderError> {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("{}-{}", r.source, r.target));
+            let actual = if r.text == "Hallo" { "DE" } else { "EN" };
+            let source = if r.source == "AUTO" {
+                actual
+            } else {
+                r.source.as_str()
+            };
+            let text = match r.target.as_str() {
+                _ if source != actual => r.text.as_str(),
+                "DE" => "Hallo",
+                "FR" => "Salut",
+                _ => "Hello",
+            };
+            Ok(Translation {
+                text: text.into(),
+                detected_source: source.into(),
+                target: String::new(),
+            })
+        }
+        async fn write(&self, _: &TranslationRequest) -> Result<Translation, ProviderError> {
+            Err(ProviderError::Unsupported)
+        }
+    }
+    #[tokio::test]
+    async fn no_text_is_translated_into_its_own_language() {
+        for (text, source, target, expected, requests) in [
+            ("Hallo", "AUTO", "EN", "Hello", "AUTO-EN"),
+            ("Hallo", "AUTO", "FR", "Salut", "AUTO-FR"),
+            ("Hallo", "AUTO", "DE", "Hello", "AUTO-DE AUTO-EN"),
+            ("Hello", "AUTO", "EN", "Hallo", "AUTO-EN AUTO-DE"),
+            // Saved by the swap button of older versions.
+            ("Hallo", "DE", "DE", "Hello", "AUTO-DE AUTO-EN"),
+            ("Hello", "DE", "DE", "Hallo", "AUTO-DE"),
+            // The text is not in the chosen source language.
+            ("Hello", "DE", "EN", "Hallo", "DE-EN AUTO-EN AUTO-DE"),
+            ("Hallo", "DE", "EN", "Hello", "DE-EN"),
+        ] {
+            let provider = TwoWords::default();
+            let request = TranslationRequest {
+                text: text.into(),
+                source: source.into(),
+                target: target.into(),
+                style: Default::default(),
+            };
+            let (used, result) = translate_to_other_language(&provider, request, "de")
+                .await
+                .unwrap();
+            assert_eq!(result.text, expected, "{text} {source}-{target}");
+            assert_eq!(provider.0.lock().unwrap().join(" "), requests);
+            if !result.target.is_empty() {
+                assert_eq!(result.target, used.target);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
