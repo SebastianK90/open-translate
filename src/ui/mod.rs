@@ -337,6 +337,20 @@ fn keep_quick_open_for_test() -> bool {
     }
 }
 
+/// Lets the desktop move or resize Quick Assist. GNOME takes the focus right after the start
+/// and returns it at the end; that loss of focus must not close the window.
+#[cfg(not(target_os = "windows"))]
+async fn desktop_gesture(
+    state: &AppState,
+    start: impl FnOnce() -> tauri::Result<()>,
+) -> Result<(), String> {
+    state.quick_dragging.store(true, Ordering::SeqCst);
+    let result = start().map_err(|e| e.to_string());
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    state.quick_dragging.store(false, Ordering::SeqCst);
+    result
+}
+
 #[tauri::command]
 async fn start_quick_resize(
     window: tauri::Window,
@@ -354,7 +368,6 @@ async fn start_quick_resize(
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = state;
         use crate::core::window_size::ResizeEdge;
         let direction = match edge {
             ResizeEdge::North => tauri_runtime::ResizeDirection::North,
@@ -366,9 +379,7 @@ async fn start_quick_resize(
             ResizeEdge::West => tauri_runtime::ResizeDirection::West,
             ResizeEdge::NorthWest => tauri_runtime::ResizeDirection::NorthWest,
         };
-        window
-            .start_resize_dragging(direction)
-            .map_err(|e| e.to_string())
+        desktop_gesture(&state, || window.start_resize_dragging(direction)).await
     }
 }
 
@@ -450,8 +461,8 @@ async fn start_quick_drag(
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (state, grab_x, grab_y);
-        window.start_dragging().map_err(|e| e.to_string())
+        let _ = (grab_x, grab_y);
+        desktop_gesture(&state, || window.start_dragging()).await
     }
 }
 

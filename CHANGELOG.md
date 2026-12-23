@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.59 — 2026-12-23
+
+- GNOME: Quick Assist can be moved and resized with the mouse again. GNOME takes the focus while it moves a window, and the app closed Quick Assist because of that.
+
 ## 0.1.58 — 2026-12-23
 
 - Settings are arranged in four sections (General, Services, API keys, Quick Assist), each on one page. Every change is saved at once; there is no button to apply them any more.
