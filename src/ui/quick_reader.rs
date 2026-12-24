@@ -14,7 +14,8 @@ pub(super) async fn read(
     }
     let mut text = Err(anyhow::anyhow!("Clipboard unavailable"));
     let start = std::time::Instant::now();
-    for _ in 0..4 {
+    // On Windows, reading the selection presses Ctrl+C, which stops programs in a terminal.
+    for _ in 0..if cfg!(windows) && !retry { 1 } else { 4 } {
         if !current() {
             return Ok(None);
         }
@@ -71,6 +72,21 @@ mod tests {
         .await;
         assert!(result.unwrap().is_none());
         assert_eq!(attempts.get(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_selection_is_read_again_except_on_windows() {
+        let attempts = Cell::new(0);
+        let read = read(
+            || {
+                attempts.set(attempts.get() + 1);
+                anyhow::bail!("nothing selected")
+            },
+            false,
+            || true,
+        );
+        assert!(read.await.is_err());
+        assert_eq!(attempts.get(), if cfg!(windows) { 1 } else { 4 });
     }
 
     #[tokio::test]

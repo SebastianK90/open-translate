@@ -522,7 +522,8 @@ pub async fn open_original_document(
                 .map_err(|_| "Invalid file data.")?;
             let folder = tempfile::tempdir().map_err(|e| e.to_string())?;
             let path = folder.path().join(name);
-            std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+            // Marks the copy as coming from the internet, which Office opens protected.
+            crate::export_origin::save(&path, &bytes).map_err(|e| e.to_string())?;
             Ok((folder, path))
         })
         .await

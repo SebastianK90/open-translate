@@ -52,7 +52,9 @@ fn worker() -> &'static mpsc::Sender<Command> {
 pub fn read_text() -> Result<String> {
     let (tx, rx) = mpsc::channel();
     worker().send(Command::Read(tx))?;
-    let text = rx.recv_timeout(std::time::Duration::from_secs(2))??;
+    let text = rx
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .context("Clipboard unavailable")??;
     anyhow::ensure!(!text.trim().is_empty(), "The clipboard is empty.");
     anyhow::ensure!(
         text.chars().count() <= crate::core::MAX_CHARS,
@@ -63,7 +65,8 @@ pub fn read_text() -> Result<String> {
 pub fn write_text(text: String) -> Result<()> {
     let (tx, rx) = mpsc::channel();
     worker().send(Command::Write(text, tx))?;
-    rx.recv_timeout(std::time::Duration::from_secs(2))?
+    rx.recv_timeout(std::time::Duration::from_secs(2))
+        .context("Clipboard unavailable")?
 }
 
 #[cfg(target_os = "linux")]
@@ -82,7 +85,10 @@ fn validate_primary(text: String) -> Result<String> {
 pub fn read_selection() -> Result<String> {
     let (tx, rx) = mpsc::channel();
     worker().send(Command::ReadPrimary(tx))?;
-    validate_primary(rx.recv_timeout(std::time::Duration::from_secs(2))??)
+    validate_primary(
+        rx.recv_timeout(std::time::Duration::from_secs(2))
+            .context("Clipboard unavailable")??,
+    )
 }
 /// Windows has no separate selection buffer: the program in front copies its selection.
 #[cfg(target_os = "windows")]

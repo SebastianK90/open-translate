@@ -255,7 +255,7 @@ fn run(
                     }
                     Ok(Event::Read(result)) => {
                         let frame = result?;
-                        ensure!(pending.is_none(), "Unerwartete PDF-Prozessantwort.");
+                        ensure!(pending.is_none(), "Invalid PDF process state.");
                         pending = Some(frame);
                         deadline = Instant::now();
                     }

@@ -188,7 +188,9 @@ fn read_image_text(bytes: &[u8], language: &str) -> Result<String> {
         "CS" => "ces",
         "IT" => "ita",
         "JA" => "jpn",
-        _ => "eng",
+        "EN" => "eng",
+        // Automatic detection: the English model alone reads "Grüße" as "GriiBe".
+        _ => "eng+deu+fra+ces+ita+jpn",
     };
     let bundled = std::env::current_exe()
         .ok()
@@ -201,7 +203,8 @@ fn read_image_text(bytes: &[u8], language: &str) -> Result<String> {
     );
     if let Some((_, data)) = &bundled {
         anyhow::ensure!(
-            data.join(format!("{lang}.traineddata")).is_file(),
+            lang.split('+')
+                .all(|lang| data.join(format!("{lang}.traineddata")).is_file()),
             "OCR language data is missing from the AppImage."
         );
         command.arg("--tessdata-dir").arg(data);
@@ -461,6 +464,20 @@ mod tests {
         assert_eq!(engine, bin.join("tesseract"));
         assert_eq!(models, data);
         assert!(bundled_tesseract(&root.path().join("elsewhere/open-translate")).is_none());
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn automatic_detection_reads_german_umlauts() {
+        if std::process::Command::new("tesseract")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return eprintln!("skipped: tesseract is not installed");
+        }
+        let image = include_bytes!("../tests/fixtures/ocr-german.png");
+        let text = read_image_text(image, "AUTO").unwrap();
+        assert!(text.contains("Schöne Grüße aus Köln"), "{text}");
     }
     fn png(width: u32, height: u32) -> Vec<u8> {
         let mut data = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();

@@ -50,7 +50,6 @@ pub struct AppState {
     storage: Storage,
     web: WebProvider,
     api_client: reqwest::Client,
-    busy: tokio::sync::Semaphore,
     hotkey_status: Mutex<String>,
     quick_text: Mutex<String>,
     quick_session: Mutex<QuickSession>,
@@ -178,13 +177,6 @@ async fn process_text(
     } else {
         request.validate()?;
     }
-    // Quick Assist and the editor may overlap (e.g. "Open in editor" while Quick still
-    // translates). Each window sends one request at a time, so wait instead of refusing.
-    let _permit = state
-        .busy
-        .acquire()
-        .await
-        .map_err(|_| "Text processing is already in progress.".to_string())?;
     remember_mode(app.clone(), state.clone(), mode)?;
     let config = lock(&state.config)?.clone();
     let mode_service = match mode {
@@ -222,7 +214,7 @@ async fn process_text(
         match history::save(&state.storage, &next) {
             Ok(()) => {
                 *entries = next;
-                let _ = app.emit("history-changed", ());
+                let _ = app.emit_to("main", "history-changed", &*entries);
             }
             Err(_) => {
                 let _ = app.emit("notice", "Text processed, but history could not be saved.");
@@ -580,7 +572,7 @@ fn toggle_favorite(
     item.favorite = !item.favorite;
     history::save(&state.storage, &next).map_err(|e| e.to_string())?;
     *entries = next;
-    let _ = app.emit("history-changed", ());
+    let _ = app.emit_to("main", "history-changed", &*entries);
     Ok(())
 }
 #[tauri::command]
@@ -591,7 +583,7 @@ fn clear_history(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<()
     let mut entries = lock(&state.history)?;
     history::save(&state.storage, &[]).map_err(|e| e.to_string())?;
     entries.clear();
-    let _ = app.emit("history-changed", ());
+    let _ = app.emit_to("main", "history-changed", &*entries);
     Ok(())
 }
 #[tauri::command]
@@ -614,10 +606,11 @@ fn delete_history_entry(
     }
     history::save(&state.storage, &next).map_err(|e| e.to_string())?;
     *entries = next;
-    let _ = app.emit("history-changed", ());
+    let _ = app.emit_to("main", "history-changed", &*entries);
     Ok(())
 }
-#[tauri::command]
+// Off the main thread: that one hands over the text when this app owns the clipboard.
+#[tauri::command(async)]
 fn read_clipboard() -> Result<String, String> {
     crate::clipboard::read_text().map_err(|e| e.to_string())
 }
@@ -1133,7 +1126,6 @@ pub fn run() -> Result<()> {
                 .map(str::to_owned),
         ),
         storage,
-        busy: tokio::sync::Semaphore::new(1),
         hotkey_status: Mutex::new("Initializing shortcut …".into()),
         quick_text: Mutex::new(String::new()),
         quick_session: Mutex::new(QuickSession::default()),
@@ -1152,6 +1144,10 @@ pub fn run() -> Result<()> {
         dictionary: crate::lookup::dictionary::DictionaryClient::new()?,
     };
     tauri::Builder::default()
+        // Two running copies would overwrite each other's history and settings.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            show_main(app)
+        }))
         .manage(state)
         .manage(documents::Jobs::default())
         .invoke_handler({

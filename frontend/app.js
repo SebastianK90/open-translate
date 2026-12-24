@@ -23,7 +23,7 @@ let ready = false, deferredQuick = null, deferredTranslation = null, keys = new 
 let quickOriginal='',quickSessionId=0,quickCanReplace=false,quickReplacing=false;
 let hotkeyStatus='Hotkey wird initialisiert …';
 let entries = [], view = 'translate', selectionSide = 'source', result = null, lastDetected = null, generation = 0, quickGeneration = 0, toastTimer;
-let saveQueue = Promise.resolve();
+let saveQueue = Promise.resolve(), savedConfig = {};
 let lastSpeechVoice=null;
 let shareSupported=true;
 const shareController=createShareController({invoke,t,localizeError:localizedError,notify,isOverlay,getText:()=>result?.text});
@@ -409,13 +409,14 @@ async function init() {
   await listen('notice',e=>notify(e.payload));
   if(!isOverlay){await listen('document-progress',e=>mediaController.progress(e.payload));await listen('native-file-drop',e=>mediaController.nativeDrop(e.payload));}
   await listen('hotkey-status',e=>{hotkeyStatus=e.payload;$('hotkey-status').textContent=localizedError(hotkeyStatus);});
-  await listen('settings-changed',e=> {const watched=['provider','write_provider','gemini_model','azure_region','source','target','write_language','write_style'];const changed=watched.some(k=>e.payload[k]!==undefined && config[k]!==e.payload[k]);const languageChanged=e.payload.ui_language && config.ui_language!==e.payload.ui_language;config={...config,...e.payload};if(changed){invalidate();scheduleMain();quickGeneration++;quickResult=null;$('quick-copy').disabled=true;}syncLabels();if($('settings-dialog').open)fillSettings(document.activeElement);if(languageChanged){count();renderHistory();if($('language-dialog').open)renderLanguages();}});
+  // Only what really changed: an entry opened from the history keeps the languages it was translated with.
+  await listen('settings-changed',e=> {const watched=['provider','write_provider','gemini_model','azure_region','source','target','write_language','write_style'];const next=Object.fromEntries(Object.entries(e.payload).filter(([k,value])=>JSON.stringify(value)!==JSON.stringify(savedConfig[k])));savedConfig={...e.payload};const changed=watched.some(k=>next[k]!==undefined && config[k]!==next[k]);const languageChanged=next.ui_language && config.ui_language!==next.ui_language;config={...config,...next};if(changed){invalidate();scheduleMain();quickGeneration++;quickResult=null;$('quick-copy').disabled=true;}syncLabels();if($('settings-dialog').open)fillSettings(document.activeElement);if(languageChanged){count();renderHistory();if($('language-dialog').open)renderLanguages();}});
   if (!isOverlay) await listen('load-translation',e=> {if(!ready){deferredTranslation=e.payload;return;}loadTranslation(e.payload);});
-  if(!isOverlay)await listen('history-changed',async()=> {try{entries=(await invoke('bootstrap')).history;renderHistory();}catch(e){notify(errorText(e));}});
+  if(!isOverlay)await listen('history-changed',e=>{entries=e.payload;renderHistory();});
   if(isOverlay){await listen('quick-language-popup-closed',()=>{quickLanguageOpen=false;syncQuickLanguages();});await listen('quick-language-selected',async e=>{if(e.payload===quickMode&&quickOriginal)await translateQuick(quickOriginal);});}
   if(isOverlay)await listen('quick-error',e=>{quickOpenGeneration++;invalidateQuick();quickOriginal='';$('quick-output').textContent=localizedError(e.payload);});
   if (isOverlay) await listen('quick-text',e=>{if(!ready){deferredQuick=e.payload;return;}return openQuick(e.payload).catch(err=>notify(errorText(err)));});
-  const state = await invoke('bootstrap');inlineQuickLanguages=state.inline_quick_languages===true;config={...config,...state.config};keys=new Set(state.keys??[]);appVersion=state.version||'';hotkeyStatus=state.hotkey_status;entries=state.history;shareSupported=state.share_supported!==false;syncLabels();count();renderHistory();
+  const state = await invoke('bootstrap');inlineQuickLanguages=state.inline_quick_languages===true;savedConfig=state.config;config={...config,...state.config};keys=new Set(state.keys??[]);appVersion=state.version||'';hotkeyStatus=state.hotkey_status;entries=state.history;shareSupported=state.share_supported!==false;syncLabels();count();renderHistory();
   ready=true;
   if(!isOverlay&&state.startup_notice){
     const showRecovery=()=>notify(t(state.startup_notice));

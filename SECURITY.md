@@ -34,7 +34,7 @@ These measures do not certify a document as safe.
 
 ## History bounds and recovery
 
-History is limited to 500 entries, 64 KiB of text/identifiers per entry, 4 MiB
+History is limited to 500 entries, 1 MiB of text/identifiers per entry, 4 MiB
 of cumulative text and 8 MiB of serialized JSON. Invalid, oversized or damaged
 history is renamed to an adjacent `history.recovery-<UUID>.json` before a new
 history can be written. These recovery copies may contain sensitive text and
@@ -46,7 +46,7 @@ remain usable even if their result exceeds history limits.
 
 See [.github/SECURITY_CHECKS.md](.github/SECURITY_CHECKS.md) for daily advisory
 scans, immutable Action references, exact build-tool versions and the narrow
-expiring maintenance exceptions. The verified GLib backport remains mandatory.
+expiring maintenance exceptions.
 Dependabot alerts/security updates and Secret Scanning with push protection
 were enabled on GitHub. Workflow changes take effect once pushed.
 

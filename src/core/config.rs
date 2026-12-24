@@ -316,8 +316,9 @@ impl Storage {
         Some(table.get("ui_language")?.as_str()?.to_owned())
     }
     pub fn load_config(&self) -> Result<Config> {
-        match std::fs::read_to_string(&self.config) {
-            Ok(text) => {
+        match std::fs::read(&self.config) {
+            Ok(bytes) => {
+                let text = String::from_utf8(bytes).context("config.toml is invalid")?;
                 let mut table: toml::Table =
                     toml::from_str(&text).context("config.toml is invalid")?;
                 // Versions 0.1.53 and 0.1.54 saved their Linux default, Ctrl+Alt+O, under
@@ -604,6 +605,9 @@ mod tests {
             assert!(store.load_config().is_ok(), "defaults were written");
         }
         assert!(!store.load_or_recover_config().unwrap().1);
+        // An umlaut saved in an old Windows encoding is no valid UTF-8.
+        std::fs::write(&store.config, b"# gr\xfc\xdfe").unwrap();
+        assert!(store.load_or_recover_config().unwrap().1);
     }
     #[test]
     fn selected_style_defaults_to_simple_and_migrates_legacy_unselected() {

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.1.63 — 2026-12-24
+
+- Starting the app again shows the window of the running one. Two copies at the same time overwrote each other's history and settings, and deleted history entries came back.
+- Linux: text recognition reads all six bundled languages while the source language is detected automatically. It used English before and lost umlauts and accents.
+- An entry opened from the history stays as it is. Resizing the window switched back to the saved languages and translated the text again.
+- Linux: **Paste** works for text copied in the app itself; the window froze for two seconds and showed an error.
+- The app starts with default settings when `config.toml` contains invalid characters, as it already did for invalid values. The old file is kept as `config.toml.broken`.
+- Windows: a document opened with "Open original" keeps the mark of a file from the internet, so Office shows it in Protected View.
+- Windows: the shortcut presses Ctrl+C only once. Since 0.1.62 it did so up to four times when no text was selected.
+- Linux: a locked keyring is no longer asked for the API keys after every translation.
+- Quick Assist no longer waits until a long translation in the main window is finished.
+- Gemini: the text is quoted with a random marker, so a prepared text cannot end the quotation and add instructions.
+- Two PDF messages were always shown in German.
+
 ## 0.1.62 — 2026-12-23
 
 - Without selected text, the shortcut opens Quick Assist with the reason, no longer the main window.

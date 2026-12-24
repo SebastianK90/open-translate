@@ -92,7 +92,10 @@ pub fn translate_cancellable(
         document.signatures().is_empty(),
         "Signed PDFs are not modified."
     );
-    ensure!(document.pages().len() <= 500, "Maximal 500 PDF-Seiten.");
+    ensure!(
+        document.pages().len() <= 500,
+        "The PDF has more than 500 pages."
+    );
     // Embed full Unicode TrueType fonts rather than reuse an incomplete source subset.
     let mut paths = std::collections::HashSet::new();
     for page in document.pages().iter() {
