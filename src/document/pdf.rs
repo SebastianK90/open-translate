@@ -320,8 +320,7 @@ pub fn translate_cancellable(
             group: usize,
             line: usize,
             x: f32,
-            // Which occurrence of its text in the paragraph it is.
-            nth: usize,
+            spot: paragraphs::Spot,
             // Bottom and top of the area, relative to the baseline of its text.
             drop: (f32, f32),
             // Bottom (relative to the baseline), height and color of the underline.
@@ -387,8 +386,7 @@ pub fn translate_cancellable(
                 if !text.chars().any(char::is_alphanumeric) {
                     continue;
                 }
-                // Which occurrence of its words the link is: count them in the lines
-                // above and in the same line left of it.
+                // Before the link are the lines above and the text left of it in its line.
                 let lines = &groups[group];
                 let mut before: Vec<String> = lines[..line]
                     .iter()
@@ -401,7 +399,8 @@ pub fn translate_cancellable(
                     PdfPoints::new(top - inset),
                     PdfPoints::new(left - 0.5),
                 )));
-                let nth = paragraphs::count(&before.join(" "), &text);
+                let spot =
+                    paragraphs::Spot::new(&paragraphs::text(&all, lines), &before.join(" "), &text);
                 let underline = thin.iter().find_map(|(u, color)| {
                     let middle = (u.left().value + u.right().value) / 2.;
                     ((left..=right).contains(&middle)
@@ -420,7 +419,7 @@ pub fn translate_cancellable(
                     group,
                     line,
                     x: left,
-                    nth,
+                    spot,
                     drop: (bottom - baseline, top - baseline),
                     underline,
                     candidates: Vec::new(),
@@ -459,8 +458,9 @@ pub fn translate_cancellable(
         // Per group: the translation, or None when nothing changes.
         let mut replaced: Vec<Option<String>> = Vec::with_capacity(groups.len());
         // Per group: parts in another font or color (bold, italic, links), each with its
-        // unit and the texts to look for in the translation.
-        let mut styled: Vec<Vec<(usize, Vec<String>)>> = Vec::with_capacity(groups.len());
+        // unit, the texts to look for in the translation and its place in the paragraph.
+        let mut styled: Vec<Vec<(usize, Vec<String>, paragraphs::Spot)>> =
+            Vec::with_capacity(groups.len());
         for (g, group) in groups.iter().enumerate() {
             check()?;
             let source = paragraphs::text(&all, group);
@@ -487,10 +487,19 @@ pub fn translate_cancellable(
             if !single {
                 let main = look(main_unit(group));
                 // Runs of consecutive pieces sharing one look other than the paragraph's.
-                let mut runs: Vec<(usize, String, usize)> = Vec::new();
+                let mut runs: Vec<(usize, String, usize, usize)> = Vec::new();
                 let mut previous: Option<usize> = None;
+                let mut end = 0;
                 for line in group {
                     for &i in line {
+                        // Where the piece is in the source; one that ends in a removed
+                        // hyphen is not found, and the next one is.
+                        let words = all[i].text.trim();
+                        let found = source[end..].find(words);
+                        let start = end + found.unwrap_or(0);
+                        if found.is_some() {
+                            end = start + words.len();
+                        }
                         let unit = places[i].unit;
                         let continues = previous.is_some_and(|p| {
                             look(places[p].unit) == look(unit)
@@ -506,13 +515,13 @@ pub fn translate_cancellable(
                                 run.1.push_str(&all[i].text);
                                 run.2 = i;
                             } else {
-                                runs.push((unit, all[i].text.clone(), i));
+                                runs.push((unit, all[i].text.clone(), i, start));
                             }
                         }
                         previous = Some(i);
                     }
                 }
-                for (unit, text, _) in runs {
+                for (unit, text, _, start) in runs {
                     let text = text.trim().to_owned();
                     if text.is_empty() || text == source {
                         continue;
@@ -526,9 +535,10 @@ pub fn translate_cancellable(
                             candidates.push(own);
                         }
                     }
+                    let spot = paragraphs::Spot::new(&source, &source[..start], &text);
                     // Names often stay as they are.
                     candidates.push(text);
-                    styled.last_mut().unwrap().push((unit, candidates));
+                    styled.last_mut().unwrap().push((unit, candidates, spot));
                 }
             }
             // Link texts are translated too, to find them again in the translation.
@@ -649,7 +659,7 @@ pub fn translate_cancellable(
                 // The styled parts found in the translation, in a font that has their glyphs.
                 let mut faces = std::collections::HashMap::new();
                 for path in std::iter::once(&main.local_font)
-                    .chain(styled[g].iter().map(|(u, _)| &styles[*u].local_font))
+                    .chain(styled[g].iter().map(|(u, ..)| &styles[*u].local_font))
                 {
                     if !faces.contains_key(path) {
                         let face = ttf_parser::Face::parse(&fonts[path].1, 0)
@@ -659,7 +669,7 @@ pub fn translate_cancellable(
                 }
                 let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
                 let mut range_units = Vec::new();
-                for (unit, candidates) in &styled[g] {
+                for (unit, candidates, spot) in &styled[g] {
                     let face = &faces[&styles[*unit].local_font];
                     // A symbol or number is only safe to style when it occurs once.
                     let certain = candidates
@@ -667,7 +677,8 @@ pub fn translate_cancellable(
                         .any(|c| c.chars().any(char::is_alphabetic))
                         || paragraphs::count(translated, &candidates[0]) == 1;
                     if certain
-                        && let Some(range) = paragraphs::find(translated, candidates, &ranges, 0)
+                        && let Some(range) =
+                            paragraphs::find(translated, candidates, &ranges, *spot)
                         && translated[range.clone()]
                             .chars()
                             .all(|c| c.is_whitespace() || face.glyph_index(c).is_some())
@@ -696,7 +707,7 @@ pub fn translate_cancellable(
                 let mut taken = Vec::new();
                 for (n, link) in links.iter().enumerate().filter(|(_, l)| l.group == g) {
                     if let Some(range) =
-                        paragraphs::find(translated, &link.candidates, &taken, link.nth)
+                        paragraphs::find(translated, &link.candidates, &taken, link.spot)
                     {
                         taken.push(range.clone());
                         found.push((n, range));

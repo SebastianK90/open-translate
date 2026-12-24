@@ -411,58 +411,103 @@ pub(super) fn count(text: &str, needle: &str) -> usize {
     occurrences(text, needle).len()
 }
 
-/// Where a styled part of the original (a bold name, a link) is in the translation:
-/// the first of `candidates` found as whole words, case-insensitive, outside `taken`.
-/// Of several places the `nth` wins (the same word may occur elsewhere in the paragraph
-/// without the style), or the first free one. Failing that, the free words spelled most
-/// like a candidate: a name written in another script or with another ending.
+/// The words of a part without the quotation marks or brackets around them, which change
+/// with the language; a mark such as "[3]" stays as it is.
+fn bare(text: &str) -> &str {
+    if text.chars().any(char::is_alphabetic) {
+        text.trim_matches(|c: char| !c.is_alphanumeric())
+    } else {
+        text
+    }
+}
+
+/// Where a styled part (a bold name, a link) stands in the original paragraph.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Spot {
+    /// It is this one of `total` places with the same words.
+    nth: usize,
+    total: usize,
+    /// How far into the paragraph it is (0 to 1).
+    at: f32,
+}
+impl Spot {
+    pub(super) fn new(paragraph: &str, before: &str, part: &str) -> Self {
+        Self {
+            nth: count(before, bare(part)),
+            total: count(paragraph, bare(part)),
+            at: before.len() as f32 / paragraph.len().max(1) as f32,
+        }
+    }
+}
+
+/// Where a styled part of the original is in the translation: one of the `candidates` found
+/// as whole words, case-insensitive, outside `taken`. Failing that, the free words spelled
+/// most like a candidate: a name written in another script or with another ending.
+/// The same words may occur elsewhere without the style, and a name that stayed
+/// ("Teutschland") can have its own translation ("Alemania") elsewhere. So words that occur
+/// as often as in the original are matched by their order, and otherwise the place closest
+/// to the original one wins.
 pub(super) fn find(
     text: &str,
     candidates: &[String],
     taken: &[std::ops::Range<usize>],
-    nth: usize,
+    spot: Spot,
 ) -> Option<std::ops::Range<usize>> {
-    let free =
-        |r: &std::ops::Range<usize>| !taken.iter().any(|t| t.start < r.end && r.start < t.end);
+    let overlap =
+        |a: &std::ops::Range<usize>, b: &std::ops::Range<usize>| a.start < b.end && b.start < a.end;
+    let free = |r: &std::ops::Range<usize>| !taken.iter().any(|t| overlap(t, r));
+    let closer = |a: &&std::ops::Range<usize>, b: &&std::ops::Range<usize>| {
+        let away =
+            |r: &std::ops::Range<usize>| (r.start as f32 - spot.at * text.len() as f32).abs();
+        away(a).total_cmp(&away(b))
+    };
+    let (mut found, mut ordered) = (Vec::new(), Vec::new());
+    for candidate in candidates {
+        for words in [candidate.as_str(), bare(candidate)] {
+            let all = occurrences(text, words);
+            if all.len() == spot.total {
+                ordered.extend(all.get(spot.nth).filter(|r| free(r)).cloned());
+            }
+            found.extend(all.into_iter().filter(free));
+        }
+    }
+    if let Some(best) = ordered
+        .iter()
+        .min_by(closer)
+        .or_else(|| found.iter().min_by(closer))
+    {
+        let whole = found.iter().filter(|r| overlap(r, best));
+        return whole.max_by_key(|r| r.len()).cloned();
+    }
+    let spans = words(text);
     candidates
         .iter()
-        .find_map(|candidate| {
-            let all = occurrences(text, candidate);
-            all.get(nth.min(all.len().saturating_sub(1)))
-                .filter(|r| free(r))
-                .or_else(|| all.iter().find(|r| free(r)))
-                .cloned()
-        })
-        .or_else(|| {
-            let spans = words(text);
-            candidates
+        .flat_map(|candidate| {
+            let needle: String = words(candidate)
                 .iter()
-                .filter_map(|candidate| {
-                    let needle: String = words(candidate)
+                .map(|r| latin(&candidate[r.clone()]))
+                .collect();
+            let n = words(candidate).len();
+            let fits = needle.chars().count() >= 6;
+            // One word less, too: an article or preposition can be missing ("de Alemania").
+            let spans = &spans;
+            (n.max(2) - 1..=n.max(1))
+                .flat_map(move |n| spans.windows(n))
+                .filter(move |_| fits)
+                .map(|w| w[0].start..w[w.len() - 1].end)
+                .filter(free)
+                .map(|r| {
+                    let found: String = words(&text[r.clone()])
                         .iter()
-                        .map(|r| latin(&candidate[r.clone()]))
+                        .map(|w| latin(&text[r.start..][w.clone()]))
                         .collect();
-                    let n = words(candidate).len();
-                    if needle.chars().count() < 6 || n > spans.len() {
-                        return None;
-                    }
-                    spans
-                        .windows(n)
-                        .map(|w| w[0].start..w[n - 1].end)
-                        .filter(|r| free(r))
-                        .map(|r| {
-                            let found: String = words(&text[r.clone()])
-                                .iter()
-                                .map(|w| latin(&text[r.start..][w.clone()]))
-                                .collect();
-                            (likeness(&needle, &found), r)
-                        })
-                        .min_by(|a, b| b.0.total_cmp(&a.0))
+                    (likeness(&needle, &found), r)
                 })
-                .filter(|(score, _)| *score >= 0.6)
-                .min_by(|a, b| b.0.total_cmp(&a.0))
-                .map(|(_, r)| r)
+                .collect::<Vec<_>>()
         })
+        .filter(|(score, _)| *score >= 0.6)
+        .min_by(|a, b| b.0.total_cmp(&a.0).then_with(|| closer(&&a.1, &&b.1)))
+        .map(|(_, r)| r)
 }
 
 /// The byte ranges of the words (letters and digits) in `text`.
@@ -803,48 +848,84 @@ mod tests {
                 "partia frontu ludowego azerbejdżanu".into(),
             ],
             &[],
-            0,
+            Spot::default(),
         )
         .unwrap();
         assert_eq!(&text[bold.clone()], "Partia Frontu Ludowego Azerbejdżanu");
         // A dotted capital İ changes length when lowercased: search with case instead.
         let name = "Prezydent İlham Alijew powiedział";
-        assert_eq!(find(name, &["İlham Alijew".into()], &[], 0), Some(10..23));
-        // The same occurrence as in the original wins.
-        let nth = count("Die Stadt Berlin und", "Berlin");
-        assert_eq!(nth, 1);
         assert_eq!(
-            find(
-                "Wielkie miasto Berlin i Berlin",
-                &["berlin".into()],
-                &[],
-                nth
-            ),
-            Some(24..30)
+            find(name, &["İlham Alijew".into()], &[], Spot::default()),
+            Some(10..23)
         );
+        // The same occurrence as in the original wins, also when the text before it grew.
+        let link = Spot::new(
+            "Die Stadt Berlin und Berlin sind",
+            "Die Stadt Berlin und ",
+            "Berlin",
+        );
+        let twice = "Das schöne große Dorf Berlin und Berlin sind";
+        assert_eq!(find(twice, &["berlin".into()], &[], link), Some(35..41));
+        // With another number of places the closest one wins.
+        let more = "Berlin. Das schöne große Dorf Berlin und Berlin sind";
+        assert_eq!(find(more, &["berlin".into()], &[], link), Some(32..38));
+        // A name that stayed wins over its translation elsewhere, also in other quotes.
+        let de = "Nach der „Nation“ kam in Alemannien die Bezeichnung „Teutschland“ auf.";
+        let spot = Spot::new(de, &de[..de.find("„Teut").unwrap()], "„Teutschland“");
+        let es = "Tras la «nación» surgió la denominación «Teutschland» en Alemania.";
+        let names = ["«Alemania»".into(), "„Teutschland“".into()];
+        assert_eq!(&es[find(es, &names, &[], spot).unwrap()], "Teutschland");
+        let names = ["«Teutschland»".into(), "„Teutschland“".into()];
+        assert_eq!(&es[find(es, &names, &[], spot).unwrap()], "«Teutschland»");
         // A name spelled in Cyrillic, or with a case ending, is found by its letters.
         let bg = "Едва през XVI век се появи наименованието „Теучланд“ за земите.";
-        let range = find(bg, &["„Тевтония“".into(), "„Teutschland“".into()], &[], 0).unwrap();
+        let range = find(
+            bg,
+            &["„Тевтония“".into(), "„Teutschland“".into()],
+            &[],
+            Spot::default(),
+        )
+        .unwrap();
         assert_eq!(&bg[range], "Теучланд");
-        // Of equally alike places the first wins.
+        // Of equally alike places the closer one wins.
         let twice = "„Теучланд“ и „Теучланд“";
-        assert_eq!(find(twice, &["Teutschland".into()], &[], 0), Some(3..19));
+        assert_eq!(
+            find(twice, &["Teutschland".into()], &[], Spot::default()),
+            Some(3..19)
+        );
         let pl = "Partia jest w Azerbejdżanie.";
-        let range = find(pl, &["Azerbejdżan".into()], &[], 0).unwrap();
+        let range = find(pl, &["Azerbejdżan".into()], &[], Spot::default()).unwrap();
         assert_eq!(&pl[range], "Azerbejdżanie");
+        let es = "La denominación «Alemania» se utiliza desde el siglo XV.";
+        let range = find(es, &["de Alemania".into()], &[], Spot::default()).unwrap();
+        assert_eq!(&es[range], "Alemania");
         // Unlike words and short ones are not styled.
-        assert_eq!(find(bg, &["Reich".into(), "Империя".into()], &[], 0), None);
-        assert_eq!(find("Der Baum", &["Raum".into()], &[], 0), None);
+        assert_eq!(
+            find(
+                bg,
+                &["Reich".into(), "Империя".into()],
+                &[],
+                Spot::default()
+            ),
+            None
+        );
+        assert_eq!(
+            find("Der Baum", &["Raum".into()], &[], Spot::default()),
+            None
+        );
         // A footnote mark may touch the word before it.
-        assert_eq!(find("w 1992[3] roku", &["[3]".into()], &[], 0), Some(6..9));
+        assert_eq!(
+            find("w 1992[3] roku", &["[3]".into()], &[], Spot::default()),
+            Some(6..9)
+        );
         // Whole words only, and not twice.
-        assert_eq!(find(text, &["parti".into()], &[], 0), None);
+        assert_eq!(find(text, &["parti".into()], &[], Spot::default()), None);
         assert_eq!(
             find(
                 text,
                 &["Partia Frontu".into()],
                 std::slice::from_ref(&bold),
-                0
+                Spot::default()
             ),
             None
         );

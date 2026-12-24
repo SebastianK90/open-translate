@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- PDF: a bold or italic name that stays as it is, such as "Teutschland", keeps its style. When its own translation ("Alemania") also stood in the paragraph, that word became bold instead. Of several places the one closest to the original position is used, for links as well.
+- PDF: a missing article no longer makes the following word italic or bold, too.
+
 ## 0.1.63 — 2026-12-24
 
 - Starting the app again shows the window of the running one. Two copies at the same time overwrote each other's history and settings, and deleted history entries came back.
