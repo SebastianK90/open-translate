@@ -70,6 +70,69 @@ fn font_path(family: &str, bold: bool, italic: bool) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// Bold and italic of a font. The flags are empty for Type 3 fonts, so the name counts too.
+fn font_style(font: &PdfFont) -> (bool, bool) {
+    let name = font.name().to_lowercase();
+    (
+        name.contains("bold"),
+        font.is_italic() || name.contains("italic") || name.contains("oblique"),
+    )
+}
+
+/// Firefox and Chrome embed OpenType fonts (Nimbus Roman, the serif font of Linux Mint) as
+/// Type 3. PDFium reads a font name only from /BaseFont, which these lack, so bold and
+/// italic text looked like regular text. The style from the name in the font descriptor is
+/// written over an entry that has no meaning in a Type 3 font; no byte moves, so the
+/// cross-reference table stays valid.
+/// shortcut: only for uncompressed objects as browsers write them, others need a PDF parser.
+fn name_type3_fonts(bytes: &mut [u8]) {
+    const UNUSED: &[u8] = b"/CIDToGIDMap /Identity";
+    fn find(data: &[u8], word: &[u8]) -> Option<usize> {
+        data.windows(word.len()).position(|w| w == word)
+    }
+    // The word after a key: a name or an object number.
+    fn value<'a>(object: &'a [u8], key: &[u8]) -> Option<&'a str> {
+        let rest = object[find(object, key)? + key.len()..].trim_ascii_start();
+        let end = rest.iter().position(|b| b" \r\n\t>".contains(b))?;
+        std::str::from_utf8(&rest[..end]).ok()
+    }
+    if find(bytes, b"/Type3").is_none() {
+        return;
+    }
+    let mut styles = std::collections::HashMap::new();
+    let mut fonts = Vec::new();
+    let mut start = 0;
+    while let Some(length) = find(&bytes[start..], b"endobj") {
+        let object = &bytes[start..start + length];
+        if let Some(name) = value(object, b"/FontName ") {
+            let name = name.to_lowercase();
+            let style: &[u8] = match (
+                name.contains("bold"),
+                name.contains("italic") || name.contains("oblique"),
+            ) {
+                (true, true) => b"/BaseFont /BoldItalic",
+                (true, false) => b"/BaseFont /Bold",
+                (false, true) => b"/BaseFont /Italic",
+                _ => b"",
+            };
+            let number = object.trim_ascii_start().split(|b| *b == b' ').next();
+            styles.insert(number.unwrap_or_default().to_vec(), style);
+        } else if find(object, b"/Type3").is_some()
+            && let Some(at) = find(object, UNUSED)
+            && let Some(descriptor) = value(object, b"/FontDescriptor ")
+        {
+            fonts.push((start + at, descriptor.as_bytes().to_vec()));
+        }
+        start += length + b"endobj".len();
+    }
+    for (at, descriptor) in fonts {
+        if let Some(style) = styles.get(&descriptor).filter(|style| !style.is_empty()) {
+            bytes[at..at + UNUSED.len()].fill(b' ');
+            bytes[at..at + style.len()].copy_from_slice(style);
+        }
+    }
+}
+
 #[cfg(test)]
 pub fn translate(
     bytes: Vec<u8>,
@@ -78,12 +141,13 @@ pub fn translate(
     translate_cancellable(bytes, translator, &mut || Ok(()))
 }
 pub fn translate_cancellable(
-    bytes: Vec<u8>,
+    mut bytes: Vec<u8>,
     mut translator: impl FnMut(&str) -> Result<String>,
     check: &mut impl FnMut() -> Result<()>,
 ) -> Result<Vec<u8>> {
     check()?;
     ensure!(bytes.starts_with(b"%PDF-"), "Invalid PDF file.");
+    name_type3_fonts(&mut bytes);
     let pdfium = library()?;
     let mut document = pdfium
         .load_pdf_from_byte_vec(bytes, None)
@@ -104,11 +168,8 @@ pub fn translate_cancellable(
             check()?;
             if let Some(text) = object.as_text_object() {
                 let font = text.font();
-                paths.insert(font_path(
-                    &font.name(),
-                    font.name().to_lowercase().contains("bold"),
-                    font.is_italic(),
-                )?);
+                let (bold, italic) = font_style(&font);
+                paths.insert(font_path(&font.name(), bold, italic)?);
             }
         }
     }
@@ -217,8 +278,8 @@ pub fn translate_cancellable(
                     .iter()
                     .any(|span| span.text.chars().any(|c| c.is_ascii_digit()));
             let font = text.font();
-            let bold = font.name().to_lowercase().contains("bold");
-            let local_font = font_path(&font.name(), bold, font.is_italic())?;
+            let (bold, italic) = font_style(&font);
+            let local_font = font_path(&font.name(), bold, italic)?;
             for span in spans {
                 let (x, y) = matrix.apply_to_points(PdfPoints::new(span.x), PdfPoints::new(span.y));
                 let (right, _) = matrix
@@ -1433,6 +1494,86 @@ mod tests {
             styled.iter().any(|(t, b)| t.starts_with("DIE") && !b),
             "{styled:?}"
         );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "Requires embedded PDFium and replacement system fonts"]
+    fn type3_fonts_of_browser_pdfs_keep_bold_and_italic() -> Result<()> {
+        // Firefox and Chrome embed OpenType fonts (Nimbus Roman on Linux Mint) as Type 3,
+        // with the name only in the descriptor and the same weight for all of them.
+        let mut input = String::from(
+            "%PDF-1.4\n1 0 obj\n<</Type /Catalog\n/Pages 2 0 R>>\nendobj\n\
+             2 0 obj\n<</Type /Pages\n/Kids [3 0 R]\n/Count 1>>\nendobj\n\
+             3 0 obj\n<</Type /Page\n/Parent 2 0 R\n/MediaBox [0 0 595 842]\n/Contents 4 0 R\n\
+             /Resources <</Font <</F10 10 0 R\n/F20 20 0 R\n/F30 30 0 R>>>>>>\nendobj\n",
+        );
+        let stream = |number: usize, data: &str| {
+            format!(
+                "{number} 0 obj\n<</Length {}>> stream\n{data}\nendstream\nendobj\n",
+                data.len()
+            )
+        };
+        let mut content = String::new();
+        let mut x = 50;
+        for (font, text) in [
+            (10, "Erst dann kam"),
+            (20, "Teutschland"),
+            (10, "neben dem"),
+            (30, "Reich"),
+            (10, "in Gebrauch"),
+        ] {
+            content += &format!("BT /F{font} 12 Tf {x} 700 Td ({text}) Tj ET\n");
+            x += 6 * (text.len() + 1);
+        }
+        input += &stream(4, &content);
+        input += &stream(5, "500 0 0 0 450 700 d1 0 0 450 700 re f");
+        input += &stream(
+            6,
+            "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n\
+             1 begincodespacerange <00> <FF> endcodespacerange\n\
+             1 beginbfrange <20> <7E> <0020> endbfrange\n\
+             endcmap end end",
+        );
+        for (number, name) in [(10, "Regular"), (20, "Bold"), (30, "Italic")] {
+            input += &format!(
+                "{number} 0 obj\n<</Type /Font\n/Subtype /Type3\n/FontMatrix [.001 0 0 .001 0 0]\n\
+                 /FirstChar 32\n/LastChar 126\n/FontBBox [0 0 450 700]\n/CIDToGIDMap /Identity\n\
+                 /ToUnicode 6 0 R\n/FontDescriptor {} 0 R\n/Widths [{}]\n\
+                 /Encoding <</Type /Encoding\n/Differences [32{}]>>\n/CharProcs <</g0 5 0 R>>>>\nendobj\n\
+                 {} 0 obj\n<</Type /FontDescriptor\n/FontWeight 400\n\
+                 /FontName /AAAAAA+NimbusRoman-{name}\n/Flags 4>>\nendobj\n",
+                number + 1,
+                "500 ".repeat(95),
+                " /g0".repeat(95),
+                number + 1,
+            );
+        }
+        input += "trailer\n<</Size 32\n/Root 1 0 R>>\nstartxref\n0\n%%EOF\n";
+        let output = translate(input.into_bytes(), |text| Ok(text.to_uppercase()))?;
+        let read = library()?.load_pdf_from_byte_vec(output, None)?;
+        let page = read.pages().get(0)?;
+        let styled: Vec<_> = page
+            .objects()
+            .iter()
+            .filter_map(|object| {
+                let text = object.as_text_object()?;
+                Some((text.text().trim().to_owned(), font_style(&text.font())))
+            })
+            .collect();
+        for (text, style) in [
+            ("ERST", (false, false)),
+            ("TEUTSCHLAND", (true, false)),
+            ("NEBEN", (false, false)),
+            ("REICH", (false, true)),
+        ] {
+            assert!(
+                styled
+                    .iter()
+                    .any(|(t, s)| t.starts_with(text) && *s == style),
+                "{text}: {styled:?}"
+            );
+        }
         Ok(())
     }
 

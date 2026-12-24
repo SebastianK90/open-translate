@@ -3,6 +3,7 @@
 ## Unreleased
 
 - PDF: a bold or italic name that stays as it is, such as "Teutschland", keeps its style. When its own translation ("Alemania") also stood in the paragraph, that word became bold instead. Of several places the one closest to the original position is used, for links as well.
+- PDF: bold and italic text of PDFs printed by Firefox or Chrome keeps its style when the font is an OpenType font, such as Nimbus Roman on Linux Mint. The browsers embed these fonts without a name that the app could read, so all of their text was treated as regular.
 - PDF: a missing article no longer makes the following word italic or bold, too.
 
 ## 0.1.63 — 2026-12-24
