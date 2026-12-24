@@ -274,3 +274,41 @@ async fn paste_through_portal(current: impl Fn() -> bool) -> Result<(), String> 
         Err(error) => Err(error.to_string()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use x11rb::protocol::xproto::{CreateWindowAux, WindowClass};
+
+    fn window(x11: &X11) -> u32 {
+        let id = x11.conn.generate_id().unwrap();
+        let (kind, aux) = (WindowClass::INPUT_ONLY, CreateWindowAux::new());
+        x11.conn
+            .create_window(0, id, x11.root, 0, 0, 1, 1, 0, kind, 0, &aux)
+            .unwrap()
+            .check()
+            .unwrap();
+        id
+    }
+    fn select(x11: &X11, owner: u32) {
+        x11.conn
+            .set_selection_owner(owner, 1u32, x11rb::CURRENT_TIME)
+            .unwrap()
+            .check()
+            .unwrap();
+    }
+    #[test]
+    #[ignore = "Requires an X server and takes over its selection"]
+    fn only_a_selection_of_the_same_program_is_replaced() {
+        let (editor, tool) = (X11::new().unwrap(), X11::new().unwrap());
+        let (target, other) = (window(&editor), window(&editor));
+        select(&editor, x11rb::NONE);
+        assert_eq!(editor.owns_selection(target).unwrap_err(), CHANGED);
+        // Programs own the selection through another of their windows.
+        select(&editor, other);
+        assert!(editor.owns_selection(target).is_ok());
+        select(&tool, window(&tool));
+        let error = editor.owns_selection(target).unwrap_err();
+        assert!(error.contains("has taken over the selection"), "{error}");
+    }
+}

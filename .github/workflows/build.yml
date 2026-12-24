@@ -87,7 +87,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y -o Dir::Cache::Archives="$PWD/.tools/apt" -o APT::Sandbox::User=root libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev libxdo-dev libfuse2 file \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav \
-            tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu tesseract-ocr-fra tesseract-ocr-ces tesseract-ocr-ita tesseract-ocr-jpn fonts-dejavu-core
+            tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu tesseract-ocr-fra tesseract-ocr-ces tesseract-ocr-ita tesseract-ocr-jpn fonts-dejavu-core xvfb
           sudo chown -R "$(id -u):$(id -g)" .tools/apt
       - run: cargo clippy --locked --all-targets -- -D warnings
       - name: Tests including Linux OCR pipe, timeout, output cap and process cleanup
@@ -97,6 +97,28 @@ jobs:
       - run: node scripts/check-i18n.mjs
       - name: PDF roundtrip
         run: cargo test --locked pdf_roundtrip_preserves -- --ignored
+      - name: Replace on X11
+        run: xvfb-run -a cargo test --locked replacement::linux -- --ignored
+  # The pages in a real browser with a stand-in for the app behind them.
+  ui:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.23.4'
+      - run: |
+          npm install --prefix .tools/playwright playwright@1.63.0
+          .tools/playwright/node_modules/.bin/playwright install --with-deps chromium
+      - name: UI checks
+        run: |
+          export NODE_PATH="$PWD/.tools/playwright/node_modules"
+          for check in $(ls scripts/*-check.cjs | grep -vE 'pdf-worker|security-acl|speech-media'); do
+            echo "== $check"
+            node "$check"
+          done
   linux-package:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-22.04
