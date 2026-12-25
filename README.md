@@ -43,8 +43,8 @@ Quick Assist shortcuts:
 
 | Desktop | Shortcut and behavior |
 | --- | --- |
-| Windows / Linux X11 (such as Cinnamon on Linux Mint) | Select text, hold Ctrl and press C twice. Uses clipboard text. On Windows this is the default, and another shortcut from Settings replaces it. |
-| All of these, and GNOME 48+, KDE Plasma and Cinnamon 6.8 under Wayland | Select text and press the shortcut from Settings (**Shortcut for selected text**). Linux starts with **Ctrl+Alt+D**, Windows with **Ctrl+C+C**. |
+| Windows | Select text, hold Ctrl and press C twice (**Ctrl+C+C**). Uses clipboard text. This is the default, and another shortcut from Settings replaces it. |
+| Linux: X11 (such as Cinnamon on Linux Mint), and GNOME 48+, KDE Plasma and Cinnamon 6.8 under Wayland | Select text and press the shortcut from Settings (**Shortcut for selected text**). The default is **Ctrl+Alt+D**. |
 
 Click the field in Settings and press the combination: Super with any key, Ctrl or Alt with a function key, or two modifiers with a letter, digit or Space. It applies at once. The status line at the bottom of the main window shows the active shortcut, or why it is not available.
 

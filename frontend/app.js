@@ -9,6 +9,7 @@ const $ = id => document.getElementById(id);
 // Windows can see Ctrl+C twice without watching the keyboard, so an empty shortcut means that there.
 const doubleCopy=/Windows/.test(navigator.userAgent);
 if(doubleCopy){$('shortcut').placeholder='Strg+C+C';$('shortcut-clear').textContent='Zurücksetzen';$('shortcut-note').textContent='Standard ist Strg+C+C. Für ein anderes Kürzel ins Feld klicken und die Kombination drücken, z. B. Strg+Alt+D. Es gilt dann statt Strg+C+C.';}
+else $('hotkey-ms').closest('.setting').hidden=true;
 captureStaticText();
 const isOverlay = new URLSearchParams(location.search).has('overlay');
 const native = Boolean(window.__TAURI__);

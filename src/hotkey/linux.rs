@@ -1,4 +1,4 @@
-use super::{DoubleCopy, IN_USE, NO_SHORTCUT, Shortcut, failed};
+use super::{IN_USE, NO_SHORTCUT, Shortcut, failed};
 use ashpd::desktop::{
     ResponseError, Session,
     global_shortcuts::{GlobalShortcuts, NewShortcut},
@@ -22,7 +22,7 @@ const NO_KEY: &str = "Shortcut unavailable: The desktop assigned no key, usually
 
 type Setting = watch::Receiver<Option<Shortcut>>;
 
-pub fn start(app: AppHandle, ms: u64, shortcut: Setting) {
+pub fn start(app: AppHandle, shortcut: Setting) {
     if std::env::var_os("WAYLAND_DISPLAY").is_some() {
         tauri::async_runtime::spawn(async move {
             if let Err(e) = portal(&app, shortcut).await {
@@ -31,7 +31,7 @@ pub fn start(app: AppHandle, ms: u64, shortcut: Setting) {
         });
     } else {
         std::thread::spawn(move || {
-            if let Err(e) = x11(&app, ms, shortcut) {
+            if let Err(e) = x11(&app, shortcut) {
                 crate::ui::set_hotkey_status(&app, &format!("X11 shortcut unavailable: {e}"));
             }
         });
@@ -286,23 +286,11 @@ fn grab(conn: &RustConnection, root: u32, shortcut: Option<&Shortcut>) -> Result
     Ok(true)
 }
 
-fn x11(app: &AppHandle, ms: u64, mut setting: Setting) -> anyhow::Result<()> {
+fn x11(app: &AppHandle, mut setting: Setting) -> anyhow::Result<()> {
     let (conn, screen) = x11rb::connect(None)?;
     let conn = Arc::new(conn);
-    // Before 2.1, key releases during another program's grab were lost and keys seemed stuck.
     conn.xinput_xi_query_version(2, 2)?.reply()?;
     let root = conn.setup().roots[screen].root;
-    conn.xinput_xi_select_events(
-        root,
-        &[xinput::EventMask {
-            deviceid: xinput::Device::ALL_MASTER.into(),
-            mask: vec![xinput::XIEventMask::RAW_KEY_PRESS | xinput::XIEventMask::RAW_KEY_RELEASE],
-        }],
-    )?
-    .check()?;
-    conn.flush()?;
-    let c_codes = keycodes(&conn, &[0x63])?;
-    let ctrl_codes = keycodes(&conn, &[0xffe3, 0xffe4])?;
     tauri::async_runtime::spawn({
         let (app, conn) = (app.clone(), conn.clone());
         async move {
@@ -312,10 +300,9 @@ fn x11(app: &AppHandle, ms: u64, mut setting: Setting) -> anyhow::Result<()> {
             }
             loop {
                 let shortcut = setting.borrow_and_update().clone();
-                let double_copy = format!("Ctrl+C+C · {ms} ms (X11)");
                 let status = match &shortcut {
-                    Some(shortcut) => format!("{double_copy} · {shortcut}"),
-                    None => double_copy,
+                    Some(shortcut) => format!("Shortcut active: {shortcut}"),
+                    None => NO_SHORTCUT.into(),
                 };
                 match grab(&conn, root, shortcut.as_ref()) {
                     Ok(true) => crate::ui::set_hotkey_status(&app, &status),
@@ -328,40 +315,12 @@ fn x11(app: &AppHandle, ms: u64, mut setting: Setting) -> anyhow::Result<()> {
             }
         }
     });
-    let mut pressed = std::collections::HashSet::new();
-    let mut detector = DoubleCopy::new(ms);
+    // Only the grabbed key is reported.
     loop {
-        let (key, down) = match conn.wait_for_event()? {
-            Event::XinputRawKeyPress(e) => (e.detail, true),
-            Event::XinputRawKeyRelease(e) => (e.detail, false),
-            // These come from the grab only; the raw events above cover all keys.
-            Event::XinputKeyPress(e) => {
-                if !e.flags.contains(xinput::KeyEventFlags::KEY_REPEAT) {
-                    crate::ui::quick_from_selection(app.clone());
-                }
-                continue;
-            }
-            _ => continue,
-        };
-        let key = key as u8;
-        if down {
-            pressed.insert(key);
-        } else {
-            pressed.remove(&key);
-        }
-        if ctrl_codes.contains(&key) {
-            if !down {
-                detector.reset();
-            }
-            continue;
-        }
-        if detector.event(
-            c_codes.contains(&key),
-            down,
-            ctrl_codes.iter().any(|k| pressed.contains(k)),
-            std::time::Instant::now(),
-        ) {
-            crate::ui::quick_from_clipboard(app.clone());
+        if let Event::XinputKeyPress(e) = conn.wait_for_event()?
+            && !e.flags.contains(xinput::KeyEventFlags::KEY_REPEAT)
+        {
+            crate::ui::quick_from_selection(app.clone());
         }
     }
 }

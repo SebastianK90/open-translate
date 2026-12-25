@@ -22,56 +22,6 @@ static SHORTCUT: OnceLock<watch::Sender<Option<Shortcut>>> = OnceLock::new();
 const NO_SHORTCUT: &str = "No keyboard shortcut is set.";
 const IN_USE: &str = "Shortcut unavailable: Another program already uses this key combination.";
 
-/// Linux: one trigger per pair of distinct C presses; auto-repeat never counts.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub struct DoubleCopy {
-    first: Option<Instant>,
-    c_down: bool,
-    window: Duration,
-}
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-impl DoubleCopy {
-    pub fn new(ms: u64) -> Self {
-        Self {
-            first: None,
-            c_down: false,
-            window: Duration::from_millis(ms),
-        }
-    }
-    pub fn event(&mut self, is_c: bool, down: bool, ctrl: bool, now: Instant) -> bool {
-        if !is_c {
-            if down {
-                self.first = None;
-            }
-            return false;
-        }
-        if !down {
-            self.c_down = false;
-            return false;
-        }
-        if self.c_down {
-            return false;
-        }
-        self.c_down = true;
-        if !ctrl {
-            self.first = None;
-            return false;
-        }
-        if self
-            .first
-            .take()
-            .is_some_and(|t| now.duration_since(t) <= self.window)
-        {
-            return true;
-        }
-        self.first = Some(now);
-        false
-    }
-    pub fn reset(&mut self) {
-        self.first = None;
-    }
-}
-
 /// Windows: Ctrl+C+C seen as two clipboard updates while Ctrl is held. This needs no
 /// system-wide keyboard hook. Updates closer than `SAME_COPY` belong to one copy,
 /// because some programs write the clipboard several times for a single Ctrl+C.
@@ -113,13 +63,15 @@ impl DoubleClipboard {
     }
 }
 
+/// `ms`: the time between two copies for Ctrl+C+C, which only Windows has.
+#[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
 pub fn start(app: tauri::AppHandle, ms: u64, shortcut: &str) {
     let (sender, shortcut) = watch::channel(Shortcut::parse(shortcut));
     let _ = SHORTCUT.set(sender);
     #[cfg(target_os = "windows")]
     windows::start(app, ms, shortcut);
     #[cfg(target_os = "linux")]
-    linux::start(app, ms, shortcut);
+    linux::start(app, shortcut);
 }
 /// Applies a changed setting; an unchanged one keeps its registration.
 pub fn set(shortcut: &str) {
@@ -162,23 +114,5 @@ mod tests {
         assert!(!d.update(true, ms(2_000)));
         assert!(!d.update(false, ms(2_100)));
         assert!(!d.update(true, ms(2_200)));
-    }
-    #[test]
-    fn repeat_timeout_ctrl_and_intervening_keys() {
-        let t = Instant::now();
-        let mut d = DoubleCopy::new(350);
-        assert!(!d.event(true, true, true, t));
-        assert!(!d.event(true, true, true, t + Duration::from_millis(80)));
-        d.event(true, false, true, t);
-        assert!(d.event(true, true, true, t + Duration::from_millis(350)));
-        d.event(true, false, true, t);
-        assert!(!d.event(true, true, true, t + Duration::from_millis(400)));
-        d.event(true, false, true, t);
-        assert!(!d.event(true, true, true, t + Duration::from_millis(751)));
-        d.event(true, false, true, t);
-        d.event(false, true, true, t);
-        assert!(!d.event(true, true, true, t + Duration::from_millis(760)));
-        d.event(true, false, true, t);
-        assert!(!d.event(true, true, false, t + Duration::from_millis(770)));
     }
 }

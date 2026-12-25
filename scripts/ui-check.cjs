@@ -89,6 +89,8 @@ const fs=require('node:fs'),http=require('node:http'),assert=require('node:asser
   await section('quick');
   // The shortcut field records combinations and refuses ones that would break typing.
   const shortcut=page.locator('#shortcut');assert.equal(await shortcut.inputValue(),'');
+  // Ctrl+C+C and its timing exist only on Windows.
+  assert.equal(await page.locator('#hotkey-ms').isVisible(),false);
   for(const [keys,value] of [['Control+d',''],['d',''],['Control+Alt+o','Ctrl+Alt+O'],['Shift+F5','Ctrl+Alt+O'],['Alt+Shift+Digit7','Alt+Shift+7'],['Control+F9','Ctrl+F9'],['Meta+Space','Super+Space'],['Control+Alt+d','Ctrl+Alt+D']]){await shortcut.press(keys);assert.equal(await shortcut.inputValue(),value,keys);}
   await page.screenshot({path:process.env.UI_SHORTCUT_SHOT||'/tmp/shortcut.png'});
   await closeSettings();await page.locator('#toast').evaluate(el=>el.hidden=true);
@@ -144,6 +146,7 @@ const fs=require('node:fs'),http=require('node:http'),assert=require('node:asser
   // Windows: an empty field means Ctrl+C+C, and pressing Ctrl+C there goes back to it.
   const windowsPage=await browser.newPage({userAgent:'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'});await windowsPage.addInitScript(nativeMock);await windowsPage.goto(base);await windowsPage.waitForFunction(()=>window.testCalls.some(x=>x.name==='bootstrap'));
   await windowsPage.evaluate(()=>{document.querySelector('#settings-open').click();document.querySelector('[data-section="quick"]').click();});
+  assert.equal(await windowsPage.locator('#hotkey-ms').isVisible(),true);
   const windowsShortcut=windowsPage.locator('#shortcut');assert.match(await windowsShortcut.getAttribute('placeholder'),/^(Strg|Ctrl)\+C\+C$/);assert.match(await windowsPage.locator('#shortcut-note').textContent(),/C\+C/);
   for(const [keys,value] of [['Control+Alt+d','Ctrl+Alt+D'],['Control+c',''],['Control+Alt+d','Ctrl+Alt+D']]){await windowsShortcut.press(keys);assert.equal(await windowsShortcut.inputValue(),value,keys);}
   await windowsPage.locator('#shortcut-clear').click();assert.equal(await windowsShortcut.inputValue(),'');await windowsPage.locator('#settings-quick').screenshot({path:'/tmp/shortcut-windows.png'});await windowsPage.close();
