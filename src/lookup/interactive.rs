@@ -49,9 +49,12 @@ pub struct LookupRequest {
 impl LookupRequest {
     fn validate(&self) -> Result<()> {
         ensure!(
+            self.source_text.chars().count() <= 5000,
+            "Alternatives are only available for texts up to 5,000 characters."
+        );
+        ensure!(
             !self.source_text.trim().is_empty()
                 && !self.target_text.trim().is_empty()
-                && self.source_text.chars().count() <= 5000
                 && self.target_text.encode_utf16().count() <= 20000,
             "Invalid word selection."
         );

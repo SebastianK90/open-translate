@@ -115,6 +115,7 @@ jobs:
       - name: UI checks
         run: |
           export NODE_PATH="$PWD/.tools/playwright/node_modules"
+          node scripts/speech-stream-check.mjs
           for check in $(ls scripts/*-check.cjs | grep -vE 'pdf-worker|security-acl|speech-media'); do
             echo "== $check"
             node "$check"

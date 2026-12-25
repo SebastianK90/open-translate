@@ -141,7 +141,8 @@ struct Answer {
     text: String,
 }
 
-/// The answer text of a response, without thoughts. A blocked or empty answer is an error.
+/// The answer text of a response, without thoughts. A blocked, incomplete or empty answer is
+/// an error.
 fn answer(bytes: &[u8]) -> Result<String, ProviderError> {
     let response: Response =
         serde_json::from_slice(bytes).map_err(|_| ProviderError::InvalidResponse)?;
@@ -157,18 +158,15 @@ fn answer(bytes: &[u8]) -> Result<String, ProviderError> {
                 .collect()
         })
         .unwrap_or_default();
-    if text.trim().is_empty() {
-        let blocked = candidate.is_none_or(|c| {
-            ["SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "RECITATION"]
-                .contains(&c.finish_reason.as_str())
-        });
-        return Err(if blocked {
-            ProviderError::Blocked
-        } else {
-            ProviderError::InvalidResponse
-        });
+    // Any other end leaves a part of the text out.
+    match candidate.map(|c| c.finish_reason).as_deref() {
+        Some("" | "STOP") if !text.trim().is_empty() => Ok(text),
+        Some("MAX_TOKENS") => Err(ProviderError::CutOff),
+        None | Some("SAFETY" | "PROHIBITED_CONTENT" | "BLOCKLIST" | "RECITATION") => {
+            Err(ProviderError::Blocked)
+        }
+        _ => Err(ProviderError::InvalidResponse),
     }
-    Ok(text)
 }
 /// The text without a code fence around it.
 fn unwrap(text: &str) -> &str {
@@ -340,6 +338,16 @@ mod tests {
             answer(br#"{"promptFeedback":{"blockReason":"OTHER"}}"#),
             Err(ProviderError::Blocked)
         ));
+        for (reason, blocked) in [("MAX_TOKENS", false), ("SAFETY", true)] {
+            let body = format!(
+                r#"{{"candidates":[{{"content":{{"parts":[{{"text":"Half a"}}]}},"finishReason":"{reason}"}}]}}"#
+            );
+            match answer(body.as_bytes()) {
+                Err(ProviderError::Blocked) => assert!(blocked),
+                Err(ProviderError::CutOff) => assert!(!blocked),
+                other => panic!("{reason}: {other:?}"),
+            }
+        }
         assert!(matches!(
             answer(b"<html>"),
             Err(ProviderError::InvalidResponse)

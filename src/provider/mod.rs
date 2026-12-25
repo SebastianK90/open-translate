@@ -29,6 +29,8 @@ pub enum ProviderError {
     Unsupported,
     #[error("The service blocked this text.")]
     Blocked,
+    #[error("The model stopped before the end of the text. Use a shorter text or another model.")]
+    CutOff,
 }
 
 #[async_trait]

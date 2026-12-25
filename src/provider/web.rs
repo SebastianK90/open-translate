@@ -1,5 +1,4 @@
 //! The installed 26.9 client uses ITA OneShot, not an assumed LMT JSON-RPC call.
-//! Evidence and remaining interoperability limits: docs/REVERSE_ENGINEERING.md.
 use super::{ProviderError, TranslationProvider, decode, decode_write};
 use crate::core::{Translation, TranslationRequest};
 use async_trait::async_trait;

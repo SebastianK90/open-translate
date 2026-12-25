@@ -93,7 +93,13 @@ fn save_prepared(
     let parent = destination
         .parent()
         .ok_or_else(|| io::Error::other("Invalid save location."))?;
+    #[cfg(not(unix))]
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    // Temporary files are private, a saved document is as readable as any other new file.
+    #[cfg(unix)]
+    let mut file = tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666))
+        .tempfile_in(parent)?;
     file.write_all(bytes)?;
     prepare(&file)?;
     file.as_file().sync_all()?;
@@ -183,6 +189,18 @@ mod tests {
             std::fs::read(zone_path(file.path())).unwrap(),
             b"[ZoneTransfer]\r\nZoneId=3\r\n"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_saved_document_has_the_usual_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let mode = |path: &Path| path.metadata().unwrap().permissions().mode();
+        let (usual, saved) = (directory.path().join("a"), directory.path().join("b"));
+        std::fs::write(&usual, b"").unwrap();
+        save(&saved, b"translated").unwrap();
+        assert_eq!(mode(&saved), mode(&usual));
     }
 
     #[test]

@@ -1,9 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- PDF: a translation into Arabic is refused with a hint. The letters came out unconnected and in the wrong order. Word and PowerPoint files are not affected.
+- Linux: text recognition says so when it cannot read the chosen language (Russian, Ukrainian, Bulgarian, Greek, Chinese, Korean or Arabic). It returned random letters.
+- Gemini: an answer that stops before the end of the text is an error. The part that arrived counted as the whole translation.
+- Linux: a saved document has the usual file permissions, so that others can open it in a shared folder.
+- A screenshot may have more than 5,000 characters, as an uploaded picture may.
+- A click on a word of a text with more than 5,000 characters says that alternatives end there, instead of "Invalid word selection".
+- The Linux build uses fixed versions of its packaging tools and checks their checksums.
+
 ## 0.1.67 — 2026-12-25
 
 - Linux with GNOME (such as Debian 13): reading text from a screenshot works. GNOME asks once whether the app may take screenshots, but only while its window is in the foreground, and the app had already hidden it. If the desktop refuses, the message now says where to allow it.
-- Linux: the AppImage is about 92 MB instead of 155 MB. It carried FFmpeg with all its video codecs, while reading aloud only needs MP3. Nothing changes in use.
+- Linux: the AppImage is about 94 MB instead of 155 MB. It carried FFmpeg with all its video codecs, while reading aloud only needs MP3. Nothing changes in use.
 
 ## 0.1.66 — 2026-12-25
 

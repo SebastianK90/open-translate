@@ -306,7 +306,7 @@ $('copy-source').onclick=()=>copy($('source-text').value,$('copy-source'));
 $('capture-screen').onclick=async()=>{
   if(isOverlay||capturingScreen||mainBusy)return;
   let token=generation;capturingScreen=true;speech.stop();wordLookup.close();$('capture-screen').setAttribute('aria-busy','true');count();
-  try{const text=await invoke('capture_screenshot',{language:config.source,hint:t('Bereich ziehen · Esc zum Abbrechen')});if(token!==generation||text===null||text===undefined)return;if(typeof text!=='string'||!text.trim())throw new Error(t('Im Screenshot wurde kein Text erkannt.'));if(Array.from(text).length>5000)throw new Error(t('Der Screenshot enthält mehr als 5.000 Zeichen.'));const switching=selectMode('translate',true,false);token=generation;await switching;if(token!==generation)return;$('source-text').value=text;invalidate();$('source-text').focus();await doTranslate();}
+  try{const text=await invoke('capture_screenshot',{language:config.source,hint:t('Bereich ziehen · Esc zum Abbrechen')});if(token!==generation||text===null||text===undefined)return;if(typeof text!=='string'||!text.trim())throw new Error(t('Im Screenshot wurde kein Text erkannt.'));const switching=selectMode('translate',true,false);token=generation;await switching;if(token!==generation)return;$('source-text').value=text;invalidate();$('source-text').focus();await doTranslate();}
   catch(e){if(token===generation)notify(errorText(e));}
   finally{capturingScreen=false;$('capture-screen').setAttribute('aria-busy','false');count();}
 };

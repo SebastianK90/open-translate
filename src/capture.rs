@@ -180,18 +180,27 @@ fn read_image_text(bytes: &[u8], language: &str) -> Result<String> {
         .join()?;
     recognize_bitmap(bitmap, language)
 }
+/// The models that read a language. Those for Latin letters cannot read another alphabet:
+/// Russian "Привет" came out as "IpMBeT".
 #[cfg(target_os = "linux")]
-fn read_image_text(bytes: &[u8], language: &str) -> Result<String> {
-    let lang = match language.split('-').next().unwrap_or(language) {
+fn ocr_models(language: &str) -> Result<&'static str> {
+    Ok(match language.split('-').next().unwrap_or(language) {
         "DE" => "deu",
         "FR" => "fra",
         "CS" => "ces",
         "IT" => "ita",
         "JA" => "jpn",
         "EN" => "eng",
+        "RU" | "UK" | "BG" | "EL" | "ZH" | "KO" | "AR" => {
+            anyhow::bail!("Text recognition cannot read this language on Linux yet.")
+        }
         // Automatic detection: the English model alone reads "Grüße" as "GriiBe".
         _ => "eng+deu+fra+ces+ita+jpn",
-    };
+    })
+}
+#[cfg(target_os = "linux")]
+fn read_image_text(bytes: &[u8], language: &str) -> Result<String> {
+    let lang = ocr_models(language)?;
     let bundled = std::env::current_exe()
         .ok()
         .and_then(|path| bundled_tesseract(&path));
@@ -275,6 +284,7 @@ pub async fn capture_screenshot(
     }
     #[cfg(target_os = "linux")]
     {
+        ocr_models(&language).map_err(|e| e.to_string())?;
         if !portal::permitted(&window.app_handle().config().identifier)
             .await
             .map_err(|e| e.to_string())?
@@ -446,6 +456,14 @@ fn checked_text(text: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn languages_without_a_model_for_their_alphabet_are_refused() {
+        for language in crate::core::LANGUAGES {
+            let refused = ["RU", "UK", "BG", "EL", "ZH", "KO", "AR"].contains(language);
+            assert_eq!(ocr_models(language).is_err(), refused, "{language}");
+        }
+    }
     #[test]
     fn screenshot_and_image_ocr_share_one_reservation_and_release_after_cancel() {
         let permit = ocr_permit().unwrap();

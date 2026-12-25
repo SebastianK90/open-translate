@@ -69,10 +69,3 @@ strip = true
 
 [patch.crates-io]
 msedge-tts = { path = "vendor/msedge-tts" }
-
-[package.metadata.appimage]
-assets = ["assets/icon.png"]
-icon = "assets/icon.png"
-auto_link = true
-auto_link_exclude_list = ["libc.so*", "libdl.so*", "libpthread.so*", "libm.so*", "librt.so*", "ld-linux*"]
-
