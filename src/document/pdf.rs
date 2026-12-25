@@ -2,6 +2,7 @@ use anyhow::{Context, Result, ensure};
 use pdfium_render::prelude::*;
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
+mod cff;
 mod keep;
 mod layout;
 mod paragraphs;
@@ -15,16 +16,45 @@ fn windows_fonts() -> PathBuf {
     PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into())).join("Fonts")
 }
 
-/// Fonts for the characters of a text that the replacement font lacks, the best one first.
-/// Only Windows always has fonts for Chinese, Japanese and Korean.
-#[cfg(target_os = "windows")]
-fn further_fonts(text: &str, bold: bool) -> Vec<PathBuf> {
+/// Noto Sans CJK, which has the characters of Chinese, Japanese and Korean. Every
+/// distribution puts it in another folder.
+/// shortcut: no other font and none in the home folder, which the PDF process cannot see;
+/// ask fontconfig in the app and pass the path on when someone needs it.
+#[cfg(not(target_os = "windows"))]
+fn noto_cjk(weight: &str) -> Option<PathBuf> {
+    let name = format!("NotoSansCJK-{weight}.ttc");
+    let mut folders = vec![
+        PathBuf::from("/usr/local/share/fonts"),
+        PathBuf::from("/usr/share/fonts"),
+    ];
+    while let Some(folder) = folders.pop() {
+        let file = folder.join(&name);
+        if file.is_file() {
+            return Some(file);
+        }
+        let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        folders.extend(
+            entries
+                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+                .map(|entry| entry.path()),
+        );
+    }
+    None
+}
+
+/// Whether PDFs can be translated into Chinese, Japanese and Korean.
+pub fn has_east_asian_font() -> bool {
+    #[cfg(target_os = "windows")]
+    return true;
+    #[cfg(not(target_os = "windows"))]
+    noto_cjk("Regular").is_some()
+}
+
+/// Fonts for the characters of a text that the replacement font lacks, the best one first,
+/// and which one of the file.
+fn further_fonts(text: &str, bold: bool) -> Vec<(PathBuf, usize)> {
     let count =
         |range: std::ops::RangeInclusive<char>| text.chars().filter(|c| range.contains(c)).count();
-    let (chinese, japanese, korean) = match bold {
-        true => ("msyhbd.ttc", "YuGothB.ttc", "malgunbd.ttf"),
-        false => ("msyh.ttc", "YuGothR.ttc", "malgun.ttf"),
-    };
     // Chinese and Japanese draw the same characters differently. Japanese text always has
     // kana; Chinese and Korean text can have a Japanese name in it.
     let (han, kana, hangul) = (
@@ -32,18 +62,36 @@ fn further_fonts(text: &str, bold: bool) -> Vec<PathBuf> {
         count('\u{3040}'..='\u{30ff}'),
         count('\u{ac00}'..='\u{d7a3}'),
     );
-    let names = if hangul > kana.max(han) {
-        [korean, chinese, japanese]
+    const CHINESE: usize = 0;
+    const JAPANESE: usize = 1;
+    const KOREAN: usize = 2;
+    let order = if hangul > kana.max(han) {
+        [KOREAN, CHINESE, JAPANESE]
     } else if 5 * kana > han {
-        [japanese, chinese, korean]
+        [JAPANESE, CHINESE, KOREAN]
     } else {
-        [chinese, japanese, korean]
+        [CHINESE, JAPANESE, KOREAN]
     };
-    names.map(|name| windows_fonts().join(name)).into()
-}
-#[cfg(not(target_os = "windows"))]
-fn further_fonts(_: &str, _: bool) -> Vec<PathBuf> {
-    Vec::new()
+    #[cfg(target_os = "windows")]
+    {
+        let names = match bold {
+            true => ["msyhbd.ttc", "YuGothB.ttc", "malgunbd.ttf"],
+            false => ["msyh.ttc", "YuGothR.ttc", "malgun.ttf"],
+        };
+        order
+            .map(|language| (windows_fonts().join(names[language]), 0))
+            .into()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        // The file has all characters in the style of each language: Japanese, Korean, Chinese.
+        let number = [2, 0, 1][order[0]];
+        [bold.then_some("Bold"), Some("Regular")]
+            .into_iter()
+            .flatten()
+            .filter_map(|weight| Some((noto_cjk(weight)?, number)))
+            .collect()
+    }
 }
 
 fn font_path(family: &str, bold: bool, italic: bool) -> Result<PathBuf> {
@@ -219,10 +267,11 @@ pub fn translate_cancellable(
         widths: truetype::Widths,
         parts: Vec<Font>,
     }
-    let mut further: HashMap<PathBuf, Option<Further>> = HashMap::new();
+    let mut further: HashMap<(PathBuf, usize), Option<Further>> = HashMap::new();
     for path in paths {
         check()?;
-        let widths = truetype::widths(&std::fs::read(&path)?).context("Invalid PDF font.")?;
+        let widths = truetype::widths(truetype::Font(&std::fs::read(&path)?, 0))
+            .context("Invalid PDF font.")?;
         let token = document.fonts_mut().load_true_type_from_file(&path, true)?;
         fonts.insert(path, (token, widths));
     }
@@ -713,7 +762,7 @@ pub fn translate_cancellable(
         }
         // A character that the replacement font of a style lacks comes from a further font.
         // Each one is added to the document only once.
-        let mut order: [Vec<PathBuf>; 2] = Default::default();
+        let mut order: [Vec<(PathBuf, usize)>; 2] = Default::default();
         let texts: String = replaced.iter().flatten().map(String::as_str).collect();
         for bold in [false, true] {
             let has = |i: usize| styles[places[i].unit].bold == bold;
@@ -739,18 +788,20 @@ pub fn translate_cancellable(
             if missing.is_empty() {
                 continue;
             }
-            for path in further_fonts(&texts, bold) {
+            for key in further_fonts(&texts, bold) {
                 check()?;
-                let font = further.entry(path.clone()).or_insert_with_key(|path| {
-                    let data = std::fs::read(path).ok()?;
-                    let widths = truetype::widths(&data)?;
-                    let parts = Vec::new();
-                    Some(Further {
-                        data,
-                        widths,
-                        parts,
-                    })
-                });
+                let font = further
+                    .entry(key.clone())
+                    .or_insert_with_key(|(path, number)| {
+                        let data = std::fs::read(path).ok()?;
+                        let widths = truetype::widths(truetype::Font(&data, *number))?;
+                        let parts = Vec::new();
+                        Some(Further {
+                            data,
+                            widths,
+                            parts,
+                        })
+                    });
                 let Some(Further {
                     data,
                     widths,
@@ -764,15 +815,15 @@ pub fn translate_cancellable(
                 missing.retain(|c| !new.contains(c));
                 new.retain(|c| !parts.iter().any(|(_, widths)| widths.contains_key(c)));
                 if !new.is_empty()
-                    && let Some(part) = truetype::subset(data, &new)
-                    && let Some(widths) = truetype::widths(&part)
+                    && let Some(part) = truetype::subset(truetype::Font(data, key.1), &new)
+                    && let Some(widths) = truetype::widths(truetype::Font(&part, 0))
                 {
                     let token = document
                         .fonts_mut()
                         .load_true_type_from_bytes(&part, true)?;
                     parts.push((token, widths));
                 }
-                order[usize::from(bold)].push(path);
+                order[usize::from(bold)].push(key);
             }
         }
         let font_of = |style: &Style, c: char| -> Option<&Font> {
@@ -781,7 +832,7 @@ pub fn translate_cancellable(
                 .chain(
                     order[usize::from(style.bold)]
                         .iter()
-                        .filter_map(|path| further[path].as_ref())
+                        .filter_map(|key| further[key].as_ref())
                         .flat_map(|font| &font.parts),
                 )
                 .find(|(_, widths)| widths.contains_key(&c))
@@ -1604,49 +1655,61 @@ mod tests {
     #[ignore = "Requires embedded PDFium and replacement system fonts"]
     fn a_font_reduced_to_some_characters_draws_them_the_same() -> Result<()> {
         // É is put together from two glyphs. Two parts of one font are on the same page.
-        let texts = ["ÉA", "(½) x"];
-        let full = std::fs::read(font_path("Arial", false, false)?)?;
-        let parts = texts.map(|text| truetype::subset(&full, &text.chars().collect()).unwrap());
-        for (part, text) in parts.iter().zip(texts) {
-            assert!(part.len() < full.len() / 4, "{}", part.len());
-            let widths = truetype::widths(part).unwrap();
-            assert_eq!(widths.len(), text.chars().count());
-        }
+        let arial = font_path("Arial", false, false)?;
+        #[cfg_attr(target_os = "windows", allow(unused_mut))]
+        let mut cases = vec![(arial, ["ÉA", "(½) x"], 0)];
+        // The outlines of this font are converted, which moves lines by less than a pixel.
+        #[cfg(not(target_os = "windows"))]
+        cases.push((
+            noto_cjk("Regular").context("Noto Sans CJK is missing.")?,
+            ["語く", "국 中"],
+            80,
+        ));
         let pdfium = library()?;
-        let mut pictures = Vec::new();
-        for fonts in [[&full, &full], [&parts[0], &parts[1]]] {
-            let mut doc = pdfium.create_new_pdf()?;
-            let mut page = doc.pages_mut().create_page_at_end(PdfPagePaperSize::a4())?;
-            for ((font, text), y) in fonts.into_iter().zip(texts).zip([700., 600.]) {
-                let token = doc.fonts_mut().load_true_type_from_bytes(font, true)?;
-                page.objects_mut().create_text_object(
-                    PdfPoints::new(50.),
-                    PdfPoints::new(y),
-                    text,
-                    token,
-                    PdfPoints::new(40.),
-                )?;
+        for (path, texts, tolerance) in cases {
+            let full = std::fs::read(path)?;
+            let font = truetype::Font(&full, 0);
+            let parts = texts.map(|text| truetype::subset(font, &text.chars().collect()).unwrap());
+            for (part, text) in parts.iter().zip(texts) {
+                assert!(part.len() < full.len() / 4, "{}", part.len());
+                let widths = truetype::widths(truetype::Font(part, 0)).unwrap();
+                assert_eq!(widths.len(), text.chars().count());
             }
-            drop(page);
-            let read = pdfium.load_pdf_from_byte_vec(doc.save_to_bytes()?, None)?;
-            let page = read.pages().get(0)?;
-            let picture = page.render_with_config(&PdfRenderConfig::new().set_target_width(800))?;
-            pictures.push((picture.as_raw_bytes(), page.text()?.all()));
+            let mut pictures = Vec::new();
+            for fonts in [[&full, &full], [&parts[0], &parts[1]]] {
+                let mut doc = pdfium.create_new_pdf()?;
+                let mut page = doc.pages_mut().create_page_at_end(PdfPagePaperSize::a4())?;
+                for ((font, text), y) in fonts.into_iter().zip(texts).zip([700., 600.]) {
+                    let token = doc.fonts_mut().load_true_type_from_bytes(font, true)?;
+                    page.objects_mut().create_text_object(
+                        PdfPoints::new(50.),
+                        PdfPoints::new(y),
+                        text,
+                        token,
+                        PdfPoints::new(40.),
+                    )?;
+                }
+                drop(page);
+                let read = pdfium.load_pdf_from_byte_vec(doc.save_to_bytes()?, None)?;
+                let page = read.pages().get(0)?;
+                let picture =
+                    page.render_with_config(&PdfRenderConfig::new().set_target_width(800))?;
+                pictures.push((picture.as_raw_bytes(), page.text()?.all()));
+            }
+            assert!(pictures[0].0.iter().any(|v| *v < 100));
+            let difference = std::iter::zip(&pictures[0].0, &pictures[1].0)
+                .map(|(a, b)| a.abs_diff(*b))
+                .max();
+            assert!(difference <= Some(tolerance), "{texts:?}: {difference:?}");
+            let read = &pictures[1].1;
+            assert!(texts.iter().all(|text| read.contains(text)), "{read:?}");
         }
-        assert!(pictures[0].0.iter().any(|v| *v < 100));
-        assert!(pictures[0].0 == pictures[1].0);
-        assert!(
-            texts.iter().all(|text| pictures[1].1.contains(text)),
-            "{:?}",
-            pictures[1].1
-        );
         Ok(())
     }
 
-    #[cfg(target_os = "windows")]
     #[test]
-    #[ignore = "Requires embedded PDFium and the Chinese, Japanese and Korean fonts of Windows"]
-    fn chinese_japanese_and_korean_translations_use_the_fonts_of_windows() -> Result<()> {
+    #[ignore = "Requires embedded PDFium and fonts for Chinese, Japanese and Korean"]
+    fn chinese_japanese_and_korean_translations_use_fonts_of_the_system() -> Result<()> {
         let pdfium = library()?;
         let mut doc = pdfium.create_new_pdf()?;
         let regular = doc.fonts_mut().helvetica();

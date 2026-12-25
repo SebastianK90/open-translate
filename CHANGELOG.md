@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- PDF on Linux: translations into Chinese, Japanese and Korean work with the font Noto Sans CJK. As on Windows, only the characters in use are put into the PDF. If the font is missing, the app says so before the translation, shows the command that installs it on Debian, Ubuntu, Linux Mint and Arch, and checks again by itself.
 - Linux: the tray icon and the check for a running copy use zbus 6. Its predecessor has parts without a maintainer. Nothing changes in use, and the app is about 0.8 MB smaller. The security check has no exceptions anymore.
 
 ## 0.1.65 — 2026-12-25

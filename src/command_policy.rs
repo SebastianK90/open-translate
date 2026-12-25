@@ -19,6 +19,7 @@ commands! {
     ("translate_document", ["main"]),
     ("cancel_document", ["main"]),
     ("save_document", ["main"]),
+    ("missing_font", ["main"]),
     ("open_saved_document", ["main"]),
     ("open_original_document", ["main"]),
     ("third_party_licenses", ["main"]),

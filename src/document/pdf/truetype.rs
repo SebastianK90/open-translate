@@ -1,19 +1,24 @@
 //! Reads the characters of a TrueType font and their widths, to know whether a font can
 //! show a text and how much room it takes. Reduces a large font to the characters in use.
+use super::cff::Cff;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 
-fn u16_at(data: &[u8], at: usize) -> Option<u16> {
+pub(super) fn u16_at(data: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_be_bytes(*data.get(at..)?.first_chunk()?))
 }
 fn u32_at(data: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(*data.get(at..)?.first_chunk()?))
 }
 
-fn table<'a>(font: &'a [u8], name: &[u8; 4]) -> Option<&'a [u8]> {
-    // A collection (.ttc) has several fonts, of which the first is used.
+/// A font file, and which one of a collection (.ttc).
+#[derive(Clone, Copy)]
+pub(super) struct Font<'a>(pub &'a [u8], pub usize);
+
+fn table<'a>(Font(font, number): Font<'a>, name: &[u8; 4]) -> Option<&'a [u8]> {
     let start = match font.starts_with(b"ttcf") {
-        true => u32_at(font, 12)? as usize,
+        true => u32_at(font, 12 + 4 * number)? as usize,
         false => 0,
     };
     let entry = (0..usize::from(u16_at(font, start + 4)?))
@@ -26,7 +31,7 @@ fn table<'a>(font: &'a [u8], name: &[u8; 4]) -> Option<&'a [u8]> {
 /// The width of each character of a font, in parts of the font size.
 pub(super) type Widths = HashMap<char, f32>;
 
-pub(super) fn widths(font: &[u8]) -> Option<Widths> {
+pub(super) fn widths(font: Font) -> Option<Widths> {
     let size = f32::from(u16_at(table(font, b"head")?, 18)?);
     // The last width is that of all further glyphs too.
     let last = u16_at(table(font, b"hhea")?, 34)?.checked_sub(1)?;
@@ -41,7 +46,7 @@ pub(super) fn widths(font: &[u8]) -> Option<Widths> {
 }
 
 /// The number of the glyph of each character.
-fn glyphs(font: &[u8]) -> Option<HashMap<char, u16>> {
+fn glyphs(font: Font) -> Option<HashMap<char, u16>> {
     let mut glyphs = HashMap::new();
     let mut add = |code: u32, glyph: u32| {
         if glyph > 0
@@ -98,7 +103,7 @@ fn glyphs(font: &[u8]) -> Option<HashMap<char, u16>> {
 const POSTSCRIPT_NAME: u16 = 6;
 
 /// The name of a font such as "MicrosoftYaHei-Bold".
-fn postscript_name(font: &[u8]) -> Option<String> {
+fn postscript_name(font: Font) -> Option<String> {
     let names = table(font, b"name")?;
     let record = (0..usize::from(u16_at(names, 2)?))
         .map(|n| 6 + 12 * n)
@@ -120,7 +125,7 @@ fn postscript_name(font: &[u8]) -> Option<String> {
 /// would add 10 to 20 MB to a document. Glyphs keep their numbers, unused ones are empty.
 /// PDFium takes two fonts of the same name on a page for one, so the name starts with a tag
 /// that depends on the characters, as usual for such fonts ("ABCDEF+Name").
-pub(super) fn subset(font: &[u8], characters: &BTreeSet<char>) -> Option<Vec<u8>> {
+pub(super) fn subset(font: Font, characters: &BTreeSet<char>) -> Option<Vec<u8>> {
     let glyphs = glyphs(font)?;
     let characters: Vec<(char, u16)> = characters
         .iter()
@@ -128,22 +133,29 @@ pub(super) fn subset(font: &[u8], characters: &BTreeSet<char>) -> Option<Vec<u8>
         .collect();
     let mut head = table(font, b"head")?.to_vec();
     let count = u16_at(table(font, b"maxp")?, 4)?;
-    let (glyf, loca) = (table(font, b"glyf")?, table(font, b"loca")?);
     let long = u16_at(&head, 50)? == 1;
-    let start = |glyph: usize| match long {
-        true => u32_at(loca, 4 * glyph).map(|at| at as usize),
-        false => u16_at(loca, 2 * glyph).map(|at| 2 * usize::from(at)),
+    let cff = table(font, b"CFF ").and_then(Cff::new);
+    let outline = |glyph: u16| -> Option<Cow<[u8]>> {
+        if let Some(cff) = &cff {
+            return cff.glyph(glyph).map(Cow::Owned);
+        }
+        let loca = table(font, b"loca")?;
+        let start = |glyph: usize| match long {
+            true => u32_at(loca, 4 * glyph).map(|at| at as usize),
+            false => u16_at(loca, 2 * glyph).map(|at| 2 * usize::from(at)),
+        };
+        let range = start(glyph.into())?..start(usize::from(glyph) + 1)?;
+        table(font, b"glyf")?.get(range).map(Cow::Borrowed)
     };
-    let outline = |glyph: u16| glyf.get(start(glyph.into())?..start(usize::from(glyph) + 1)?);
 
-    let mut used = BTreeSet::new();
+    let mut used = BTreeMap::new();
     let mut open: Vec<u16> = characters.iter().map(|&(_, glyph)| glyph).collect();
     open.push(0);
     while let Some(glyph) = open.pop() {
-        if !used.insert(glyph) {
+        if used.contains_key(&glyph) {
             continue;
         }
-        let data = outline(glyph)?;
+        let data = &*used.entry(glyph).or_insert(outline(glyph)?);
         // A negative number of contours: the glyph is put together from others.
         if u16_at(data, 0).is_none_or(|contours| contours < 0x8000) {
             continue;
@@ -172,8 +184,15 @@ pub(super) fn subset(font: &[u8], characters: &BTreeSet<char>) -> Option<Vec<u8>
     for glyph in 0..count {
         new_loca.extend((new_glyf.len() as u32).to_be_bytes());
         let n = usize::from(glyph);
-        if used.contains(&glyph) {
-            new_glyf.extend(outline(glyph)?);
+        if let Some(outline) = used.get(&glyph) {
+            // Readers move a glyph so that it starts at the left edge given here.
+            if cff.is_some()
+                && let Some(left) = outline.get(2..4)
+            {
+                let at = 2 * n + 2 * (n + 1).min(metrics);
+                hmtx.get_mut(at..at + 2)?.copy_from_slice(left);
+            }
+            new_glyf.extend_from_slice(outline);
             new_glyf.resize(new_glyf.len().next_multiple_of(4), 0);
         } else if n + 1 < metrics {
             hmtx.get_mut(4 * n..4 * n + 4)?.fill(0);
@@ -225,6 +244,24 @@ pub(super) fn subset(font: &[u8], characters: &BTreeSet<char>) -> Option<Vec<u8>
         if let Some(data) = table(font, name) {
             tables.insert(*name, data.to_vec());
         }
+    }
+    if cff.is_some() {
+        // CFF fonts leave out how large the largest glyph is.
+        let contours = |data: &[u8]| u16_at(data, 0).unwrap_or(0);
+        let points = |data: &[u8]| {
+            let last = usize::from(contours(data)).checked_sub(1)?;
+            Some(u16_at(data, 10 + 2 * last)? + 1)
+        };
+        let most_points = used.values().filter_map(|data| points(data)).max();
+        let most_contours = used.values().map(|data| contours(data)).max();
+        let mut maxp = [0u16; 16];
+        maxp[0] = 1;
+        maxp[2] = count;
+        maxp[3] = most_points.unwrap_or(0);
+        maxp[4] = most_contours.unwrap_or(0);
+        maxp[7] = 2; // The usual number of zones.
+        let maxp = maxp.into_iter().flat_map(u16::to_be_bytes).collect();
+        tables.insert(*b"maxp", maxp);
     }
     let number = tables.len() as u16;
     let log = number.ilog2() as u16;
@@ -316,20 +353,20 @@ mod tests {
             3,
         ];
         assert_eq!(
-            widths(&font(&list)).unwrap(),
+            widths(Font(&font(&list), 0)).unwrap(),
             Widths::from([('A', 0.25), ('Y', 0.6)])
         );
         // Characters beyond 65,535 as in emoji fonts.
         let groups = [12, 0, 0, 28, 0, 0, 0, 1, 1, 0xf600, 1, 0xf601, 0, 1];
         let font = font(&groups);
         assert_eq!(
-            widths(&font).unwrap(),
+            widths(Font(&font, 0)).unwrap(),
             Widths::from([('\u{1f600}', 0.25), ('\u{1f601}', 0.6)])
         );
         // A damaged font gives no widths and does not crash.
         for length in 0..font.len() - 4 {
             assert!(
-                widths(&font[..length]).is_none_or(|w| w.len() < 2),
+                widths(Font(&font[..length], 0)).is_none_or(|w| w.len() < 2),
                 "{length}"
             );
         }

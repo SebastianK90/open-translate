@@ -1173,6 +1173,7 @@ pub fn run() -> Result<()> {
                     documents::translate_document,
                     documents::cancel_document,
                     documents::save_document,
+                    documents::missing_font,
                     documents::open_saved_document,
                     documents::open_original_document,
                     crate::embedded_pdfium::third_party_licenses,

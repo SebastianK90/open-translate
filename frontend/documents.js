@@ -1,10 +1,20 @@
 export function createDocuments({invoke,t,notify,config}){
  const $=id=>document.getElementById(id);let file=null,busy=false,id=null,done=null,progress=null,cancelled=false,languages=null,saved=false;
  const encode=()=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(t('Datei konnte nicht gelesen werden.'));r.readAsDataURL(file);});
+ // Linux: the command that installs the font for these PDFs, '' if unknown, null if nothing is missing.
+ let font=null,fontNeeded=false;
+ const checkFont=async()=>{try{const next=await invoke('missing_font');if(next!==font){font=next;refresh();}}catch{/* Without an answer the translation itself reports a missing font. */}};
+ window.addEventListener('focus',()=>{if(fontNeeded)void checkFont();});
+ $('document-font').querySelector('button').onclick=()=>invoke('copy_text',{text:font}).then(()=>notify(t('✓ Kopiert')),e=>notify(String(e)));
  function refresh(){const now=config(),c=busy&&languages?languages:now;
   // A finished document can be translated again once another language is chosen.
+  const needed=/\.pdf$/i.test(file?.name||'')&&['ZH','JA','KO'].includes(now.target);
+  if(needed&&!fontNeeded)void checkFont();fontNeeded=needed;
+  const missing=needed&&font!==null,hint=$('document-font');hint.hidden=!missing||busy;
+  hint.querySelector('p').textContent=t(font?'Für PDFs auf {language} fehlt auf diesem System die Schrift „Noto Sans CJK“. Installiere sie im Terminal, danach prüft die App von selbst neu:':'Für PDFs auf {language} fehlt auf diesem System die Schrift „Noto Sans CJK“. Installiere sie über deine Paketverwaltung, danach prüft die App von selbst neu.',{language:now.targetLabel});
+  hint.querySelector('code').textContent=font||'';for(const part of ['code','button'])hint.querySelector(part).hidden=!font;
   const again=!!done&&!!languages&&(now.source!==languages.source||now.target!==languages.target);
-  $('document-source-language').textContent=c.sourceLabel;$('document-target-language').textContent=c.targetLabel;for(const id of ['document-source-language','document-target-language'])$(id).disabled=busy;$('document-upload').disabled=busy;$('document-start').disabled=!file||busy;$('document-cancel').hidden=!busy;$('document-save').hidden=!done;$('document-start').hidden=!!done&&!again;$('document-open-original').hidden=!saved;$('document-open-translation').hidden=!saved;$('document-filename').textContent=file?.name||'';
+  $('document-source-language').textContent=c.sourceLabel;$('document-target-language').textContent=c.targetLabel;for(const id of ['document-source-language','document-target-language'])$(id).disabled=busy;$('document-upload').disabled=busy;$('document-start').disabled=!file||busy||missing;$('document-cancel').hidden=!busy;$('document-save').hidden=!done;$('document-start').hidden=!!done&&!again;$('document-open-original').hidden=!saved;$('document-open-translation').hidden=!saved;$('document-filename').textContent=file?.name||'';
   // The share of texts is known once the document has been read; until then the bar runs.
   const percent=busy&&progress?.total?Math.min(100,Math.round(100*progress.count/progress.total)):null;
   $('document-status').textContent=busy?(progress?t('Übersetze: {count} Textbereiche · {characters} Zeichen',progress)+(percent===null?'':` · ${percent} %`):t('Dokument wird verarbeitet …')):done?t('Dokument ist bereit zum Speichern.'):t('Die Datei wird lokal verarbeitet. Nur der Text wird an den gewählten Übersetzungsdienst gesendet.');

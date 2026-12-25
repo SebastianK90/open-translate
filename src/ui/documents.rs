@@ -406,6 +406,33 @@ pub async fn translate_document(
     .and_then(|r| r.map_err(|e| format!("{e:#}")))
 }
 
+/// The command that installs the font for PDFs in Chinese, Japanese and Korean if there is
+/// none; empty on a distribution that is not known here.
+#[tauri::command]
+pub async fn missing_font() -> Option<&'static str> {
+    if crate::document::pdf::has_east_asian_font() {
+        return None;
+    }
+    let system = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    Some(font_command(&system))
+}
+
+fn font_command(system: &str) -> &'static str {
+    let is = |name: &str| {
+        system
+            .lines()
+            .filter_map(|line| line.strip_prefix("ID=").or(line.strip_prefix("ID_LIKE=")))
+            .any(|names| names.trim_matches('"').split(' ').any(|n| n == name))
+    };
+    if is("debian") || is("ubuntu") {
+        "sudo apt install fonts-noto-cjk"
+    } else if is("arch") {
+        "sudo pacman -S noto-fonts-cjk"
+    } else {
+        ""
+    }
+}
+
 #[tauri::command]
 pub async fn save_document(
     window: tauri::Window,
@@ -622,6 +649,30 @@ fn choose_download(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_font_command_fits_the_distribution() {
+        for (system, command) in [
+            (
+                "NAME=Debian\nID=debian\n",
+                "sudo apt install fonts-noto-cjk",
+            ),
+            (
+                "ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n",
+                "sudo apt install fonts-noto-cjk",
+            ),
+            (
+                "ID=cachyos\nID_LIKE=arch\n",
+                "sudo pacman -S noto-fonts-cjk",
+            ),
+            ("ID=arch\n", "sudo pacman -S noto-fonts-cjk"),
+            ("ID=fedora\n", ""),
+            ("", ""),
+        ] {
+            assert_eq!(font_command(system), command, "{system}");
+        }
+    }
+
     #[derive(Default)]
     struct Counting {
         batches: std::sync::Mutex<Vec<usize>>,
