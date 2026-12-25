@@ -34,7 +34,7 @@ impl ProviderMode {
 }
 /// A fast model for new AI Studio projects; the setting takes any other model name.
 pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.5-flash-lite";
-/// Windows starts without one: Ctrl+C+C is available there.
+/// Empty on Windows: Ctrl+C+C, which only another shortcut replaces.
 pub const DEFAULT_SHORTCUT: &str = if cfg!(windows) { "" } else { "Ctrl+Alt+D" };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -50,6 +50,9 @@ export const messages = [
 ["Gilt ab dem nächsten Programmstart. Das Hauptfenster lässt sich über das Tray-Menü öffnen.", "Applies the next time the application starts. Open the main window from the tray menu.", "Platí od příštího spuštění aplikace. Hlavní okno otevřete z nabídky systémové lišty.", "S’applique au prochain démarrage de l’application. Ouvrez la fenêtre principale depuis le menu de la zone de notification.", "次回のアプリ起動時から適用されます。トレイメニューからメインウィンドウを開けます。", "Si applica al prossimo avvio dell’applicazione. Apri la finestra principale dal menu dell’area di notifica."],
 
 ['Tastenkürzel für markierten Text','Shortcut for selected text','Zkratka pro označený text','Raccourci pour le texte sélectionné','選択テキスト用のショートカット','Scorciatoia per il testo selezionato'],
+['Strg+C+C','Ctrl+C+C','Ctrl+C+C','Ctrl+C+C','Ctrl+C+C','Ctrl+C+C'],
+['Zurücksetzen','Reset','Obnovit','Réinitialiser','リセット','Ripristina'],
+['Standard ist Strg+C+C. Für ein anderes Kürzel ins Feld klicken und die Kombination drücken, z. B. Strg+Alt+D. Es gilt dann statt Strg+C+C.','The default is Ctrl+C+C. For another shortcut, click the field and press the combination, for example Ctrl+Alt+D. It then replaces Ctrl+C+C.','Výchozí je Ctrl+C+C. Pro jinou zkratku klikněte do pole a stiskněte kombinaci, např. Ctrl+Alt+D. Ta pak nahradí Ctrl+C+C.','Par défaut : Ctrl+C+C. Pour un autre raccourci, cliquez dans le champ et appuyez sur la combinaison, par exemple Ctrl+Alt+D. Elle remplace alors Ctrl+C+C.','既定は Ctrl+C+C です。別のショートカットにするには、欄をクリックして Ctrl+Alt+D などの組み合わせを押します。その場合は Ctrl+C+C の代わりになります。','Il valore predefinito è Ctrl+C+C. Per un’altra scorciatoia fai clic nel campo e premi la combinazione, ad esempio Ctrl+Alt+D. Sostituisce Ctrl+C+C.'],
 ['Kein Tastenkürzel','No shortcut','Žádná zkratka','Aucun raccourci','ショートカットなし','Nessuna scorciatoia'],
 ['Entfernen','Remove','Odebrat','Supprimer','削除','Rimuovi'],
 ['Beenden','Quit','Ukončit','Quitter','終了','Esci'],

@@ -12,6 +12,7 @@
 - Linux: text recognition no longer runs into the time limit on computers with many processor cores.
 - Favorites are never deleted from a full history. The oldest other entries go first, and a new one is not kept when only favorites remain.
 - After exchanging a word, the result keeps its language, for the label, for reading aloud and for looking up further words.
+- Windows: Ctrl+C+C is the default shortcut, and another one from the settings now replaces it. Before, Ctrl+C+C always stayed active as well. **Reset** or pressing Ctrl+C in the field goes back to it.
 - Starting another version while the app is running says so, instead of only showing the running one.
 - Two libraries without a maintainer (chrono, ttf-parser) are gone.
 

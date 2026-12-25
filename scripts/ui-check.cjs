@@ -141,6 +141,12 @@ const fs=require('node:fs'),http=require('node:http'),assert=require('node:asser
   await page.waitForTimeout(1350);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false,'Compact Quick Assist fits the native viewport');
   await page.screenshot({path:'docs/screenshots/write-quick.png'});
+  // Windows: an empty field means Ctrl+C+C, and pressing Ctrl+C there goes back to it.
+  const windowsPage=await browser.newPage({userAgent:'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'});await windowsPage.addInitScript(nativeMock);await windowsPage.goto(base);await windowsPage.waitForFunction(()=>window.testCalls.some(x=>x.name==='bootstrap'));
+  await windowsPage.evaluate(()=>{document.querySelector('#settings-open').click();document.querySelector('[data-section="quick"]').click();});
+  const windowsShortcut=windowsPage.locator('#shortcut');assert.match(await windowsShortcut.getAttribute('placeholder'),/^(Strg|Ctrl)\+C\+C$/);assert.match(await windowsPage.locator('#shortcut-note').textContent(),/C\+C/);
+  for(const [keys,value] of [['Control+Alt+d','Ctrl+Alt+D'],['Control+c',''],['Control+Alt+d','Ctrl+Alt+D']]){await windowsShortcut.press(keys);assert.equal(await windowsShortcut.inputValue(),value,keys);}
+  await windowsPage.locator('#shortcut-clear').click();assert.equal(await windowsShortcut.inputValue(),'');await windowsPage.locator('#settings-quick').screenshot({path:'/tmp/shortcut-windows.png'});await windowsPage.close();
   const referenceDpi=await browser.newContext({viewport:{width:492,height:292},deviceScaleFactor:1.5,storageState:await page.context().storageState()});
   const referencePage=await referenceDpi.newPage();await referencePage.addInitScript(nativeMock);await referencePage.goto(base+'/?overlay=1');await referencePage.waitForFunction(()=>window.testCalls.some(x=>x.name==='bootstrap'));
   await referencePage.evaluate(()=>window.listeners['quick-text']({payload:'Das ist ein gute Idee.'}));

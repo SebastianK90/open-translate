@@ -1,4 +1,4 @@
-//! Ctrl+C+C through the clipboard listener API and the shortcut through RegisterHotKey:
+//! Ctrl+C+C through the clipboard listener API or another shortcut through RegisterHotKey:
 //! no system-wide keyboard hook.
 use super::{DoubleClipboard, IN_USE, Shortcut, failed};
 use std::{
@@ -9,7 +9,9 @@ use tokio::sync::watch;
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
     System::{
-        DataExchange::{AddClipboardFormatListener, GetClipboardOwner},
+        DataExchange::{
+            AddClipboardFormatListener, GetClipboardOwner, RemoveClipboardFormatListener,
+        },
         LibraryLoader::GetModuleHandleW,
     },
     UI::{
@@ -21,7 +23,7 @@ use windows_sys::Win32::{
     },
 };
 
-/// What to translate: the clipboard after Ctrl+C+C, or the selection for the shortcut.
+/// What to translate: the clipboard after Ctrl+C+C, or the selection for another shortcut.
 #[derive(Clone, Copy)]
 enum Trigger {
     Clipboard,
@@ -29,14 +31,22 @@ enum Trigger {
 }
 static STATE: OnceLock<Mutex<(DoubleClipboard, mpsc::SyncSender<Trigger>)>> = OnceLock::new();
 const HOTKEY_ID: i32 = 1;
+const NO_LISTENER: &str = "The Windows clipboard listener could not be registered.";
 const SETTING_CHANGED: u32 = WM_APP;
 
+/// Ctrl+C+C is the default and only listened for without another shortcut.
 /// Must run on the window's thread, which owns the registration.
 fn register(app: &tauri::AppHandle, hwnd: HWND, ms: u64, shortcut: Option<&Shortcut>) {
-    let double_copy = format!("Ctrl+C+C · {ms} ms (Windows)");
-    unsafe { UnregisterHotKey(hwnd, HOTKEY_ID) };
+    unsafe {
+        UnregisterHotKey(hwnd, HOTKEY_ID);
+        RemoveClipboardFormatListener(hwnd);
+    }
     let Some(shortcut) = shortcut else {
-        return crate::ui::set_hotkey_status(app, &double_copy);
+        return if unsafe { AddClipboardFormatListener(hwnd) } == 0 {
+            failed(app, NO_LISTENER);
+        } else {
+            crate::ui::set_hotkey_status(app, &format!("Ctrl+C+C · {ms} ms (Windows)"));
+        };
     };
     let mut modifiers = MOD_NOREPEAT;
     for (held, modifier) in [
@@ -52,7 +62,7 @@ fn register(app: &tauri::AppHandle, hwnd: HWND, ms: u64, shortcut: Option<&Short
     if unsafe { RegisterHotKey(hwnd, HOTKEY_ID, modifiers, shortcut.virtual_key()) } == 0 {
         failed(app, IN_USE);
     } else {
-        crate::ui::set_hotkey_status(app, &format!("{double_copy} · {shortcut}"));
+        crate::ui::set_hotkey_status(app, &format!("Shortcut active: {shortcut}"));
     }
 }
 
@@ -117,12 +127,8 @@ pub fn start(app: tauri::AppHandle, ms: u64, mut setting: watch::Receiver<Option
                 std::ptr::null(),
             )
         };
-        if hwnd.is_null() || unsafe { AddClipboardFormatListener(hwnd) } == 0 {
-            crate::ui::set_hotkey_status(
-                &status_app,
-                "The Windows clipboard listener could not be registered.",
-            );
-            return;
+        if hwnd.is_null() {
+            return failed(&status_app, NO_LISTENER);
         }
         let shortcut = setting.borrow_and_update().clone();
         register(&status_app, hwnd, ms, shortcut.as_ref());

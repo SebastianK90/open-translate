@@ -5,8 +5,11 @@ import {createShareController} from './share.js';
 import {createHistoryCard,trashIcon} from './history.js';
 import {createHeader} from './header.js';
 import {createMedia} from './media.js';
-captureStaticText();
 const $ = id => document.getElementById(id);
+// Windows can see Ctrl+C twice without watching the keyboard, so an empty shortcut means that there.
+const doubleCopy=/Windows/.test(navigator.userAgent);
+if(doubleCopy){$('shortcut').placeholder='Strg+C+C';$('shortcut-clear').textContent='Zurücksetzen';$('shortcut-note').textContent='Standard ist Strg+C+C. Für ein anderes Kürzel ins Feld klicken und die Kombination drücken, z. B. Strg+Alt+D. Es gilt dann statt Strg+C+C.';}
+captureStaticText();
 const isOverlay = new URLSearchParams(location.search).has('overlay');
 const native = Boolean(window.__TAURI__);
 const invoke = (command, args = {}) => native ? window.__TAURI__.core.invoke(command, args) : Promise.reject(new Error('Bitte die Desktop-App mit cargo run starten. Die Browseransicht zeigt nur die Oberfläche.'));
@@ -375,6 +378,7 @@ $('shortcut').onkeydown = e=>{
   const key=e.keyCode>=65&&e.keyCode<=90?String.fromCharCode(e.keyCode):/^(?:Digit([0-9])|(F(?:[1-9]|1[0-2]))|(Space))$/.exec(e.code)?.slice(1).find(Boolean);
   if(!key||e.repeat)return;
   const combination=[e.ctrlKey&&'Ctrl',e.altKey&&'Alt',e.shiftKey&&'Shift',logo&&'Super',key].filter(Boolean);
+  if(doubleCopy&&combination.join('+')==='Ctrl+C'){$('shortcut-clear').click();return;}
   const usable=logo||(e.ctrlKey||e.altKey)&&combination.length>(key.length>1&&key!=='Space'?1:2);
   if(usable){$('shortcut').value=combination.join('+');$('toast').hidden=true;saveSetting($('shortcut'));}
   else notify(t('Bitte zwei Zusatztasten verwenden, z. B. Strg+Alt oder Alt+Umschalt.'));
