@@ -11,7 +11,6 @@ fi
 # https://github.com/linuxdeploy/linuxdeploy/blob/master/src/main.cpp
 # https://v2.tauri.app/reference/config/#appimageconfig
 command -v node >/dev/null
-command -v tesseract >/dev/null
 mkdir -p .tools
 export APPIMAGE_EXTRACT_AND_RUN=1
 export NO_STRIP=1
@@ -58,7 +57,9 @@ const languages = ['eng', 'deu', 'fra', 'ces', 'ita', 'jpn'];
 const languagePackage = lang => (debian ? 'tesseract-ocr-' : 'tesseract-data-') + lang;
 const packageFiles = pkg => execFileSync(debian ? 'dpkg-query' : 'pacman',
   debian ? ['-L', pkg] : ['-Qlq', pkg], {encoding: 'utf8'}).split('\n');
-const binary = execFileSync('which', ['tesseract'], {encoding: 'utf8'}).trim();
+// The program of the package: the first one in PATH can be a wrapper that runs another one.
+const binary = packageFiles(debian ? 'tesseract-ocr' : 'tesseract').find(p => p.endsWith('/bin/tesseract'));
+if (!binary) throw new Error('Missing tesseract.');
 files['/usr/bin/tesseract'] = fs.realpathSync(binary);
 for (const lang of languages) {
   const candidates = packageFiles(languagePackage(lang))
@@ -114,6 +115,8 @@ tessdata="$appdir/usr/share/open-translate/tessdata"
 env -u APPDIR -u LD_LIBRARY_PATH "$bin/open-translate" --verify-pdf-engine
 env -u APPDIR -u LD_LIBRARY_PATH "$bin/open-translate" --verify-pdf-worker
 env -u APPDIR -u LD_LIBRARY_PATH "$bin/tesseract" --version
+# It has to read pictures on a system without Tesseract, so its library is in the package.
+compgen -G "$appdir/usr/lib/libtesseract.so*" >/dev/null
 for lang in eng deu fra ces ita jpn; do test -s "$tessdata/$lang.traineddata"; done
 for font in DejaVuSans.ttf DejaVuSans-Bold.ttf DejaVuSans-Oblique.ttf DejaVuSans-BoldOblique.ttf; do test -s "$appdir/usr/share/fonts/truetype/dejavu/$font"; done
 # Exercise model initialization and OCR with a generated grayscale PGM.
