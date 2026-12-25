@@ -275,6 +275,12 @@ pub async fn capture_screenshot(
     }
     #[cfg(target_os = "linux")]
     {
+        if !portal::permitted(&window.app_handle().config().identifier)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            return Ok(None);
+        }
         window.hide().map_err(|e| e.to_string())?;
         tokio::time::sleep(std::time::Duration::from_millis(180)).await;
         let Some(bytes) = portal::snapshot().await.map_err(|e| e.to_string())? else {

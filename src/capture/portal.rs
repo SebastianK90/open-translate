@@ -43,6 +43,36 @@ fn consume(uri: &str, requested: SystemTime) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Whether to go on with a capture; false once the user cancelled. GNOME asks one time
+/// whether an app may take screenshots, and only for the app in the foreground. So this runs
+/// before the window is hidden, and the picture that comes with the answer is not used.
+pub(super) async fn permitted(id: &str) -> Result<bool> {
+    // shortcut: a portal before 1.20 may not know the app's ID, which costs a second picture
+    // per capture there; look at the entry without an ID as well if that bothers someone.
+    if !std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| desktop.contains("GNOME"))
+        || granted(id).await.unwrap_or(false)
+    {
+        return Ok(true);
+    }
+    Ok(snapshot().await?.is_some())
+}
+
+async fn granted(id: &str) -> ashpd::zbus::Result<bool> {
+    let store = "org.freedesktop.impl.portal.PermissionStore";
+    let reply = ashpd::zbus::Connection::session()
+        .await?
+        .call_method(
+            Some(store),
+            "/org/freedesktop/impl/portal/PermissionStore",
+            Some(store),
+            "GetPermission",
+            &("screenshot", "screenshot", id),
+        )
+        .await?;
+    let permissions: Vec<String> = reply.body().deserialize()?;
+    Ok(permissions == ["yes"])
+}
+
 pub(super) async fn snapshot() -> Result<Option<Vec<u8>>> {
     use ashpd::{
         Error,
@@ -57,6 +87,10 @@ pub(super) async fn snapshot() -> Result<Option<Vec<u8>>> {
     let response = match response.and_then(|request| request.response()) {
         Ok(response) => response,
         Err(Error::Response(ResponseError::Cancelled)) => return Ok(None),
+        // All that a portal tells about a refusal, now or at an earlier question.
+        Err(Error::Response(ResponseError::Other)) => anyhow::bail!(
+            "The desktop did not allow the screenshot. Allow screenshots for Open Translate in the system settings."
+        ),
         Err(error) => return Err(error.into()),
     };
     let uri = response.uri().to_string();

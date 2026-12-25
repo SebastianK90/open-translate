@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Linux with GNOME (such as Debian 13): reading text from a screenshot works. GNOME asks once whether the app may take screenshots, but only while its window is in the foreground, and the app had already hidden it. If the desktop refuses, the message now says where to allow it.
+
 ## 0.1.66 — 2026-12-25
 
 - PDF on Linux: translations into Chinese, Japanese and Korean work with the font Noto Sans CJK. As on Windows, only the characters in use are put into the PDF. If the font is missing, the app says so before the translation, shows the command that installs it on Debian, Ubuntu, Linux Mint and Arch, and checks again by itself.
