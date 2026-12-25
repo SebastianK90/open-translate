@@ -6,6 +6,7 @@ mod cff;
 mod keep;
 mod layout;
 mod paragraphs;
+mod rtl;
 mod truetype;
 pub fn library() -> Result<&'static Pdfium> {
     crate::embedded_pdfium::library()
@@ -51,8 +52,16 @@ pub fn has_east_asian_font() -> bool {
 }
 
 /// Fonts for the characters of a text that the replacement font lacks, the best one first,
-/// and which one of the file.
+/// and which one of the file. Italic fonts often have no Arabic, which has no italic letters.
 fn further_fonts(text: &str, bold: bool) -> Vec<(PathBuf, usize)> {
+    let upright = font_path("", bold, false).map(|path| (path, 0));
+    upright
+        .into_iter()
+        .chain(east_asian_fonts(text, bold))
+        .collect()
+}
+
+fn east_asian_fonts(text: &str, bold: bool) -> Vec<(PathBuf, usize)> {
     let count =
         |range: std::ops::RangeInclusive<char>| text.chars().filter(|c| range.contains(c)).count();
     // Chinese and Japanese draw the same characters differently. Japanese text always has
@@ -417,15 +426,27 @@ pub fn translate_cancellable(
                 render: text.render_mode(),
             });
         }
+        // Everything about the lines of a page in Arabic is the other way round. So their
+        // places are turned, and x grows in the direction of reading.
+        let shown: String = places.iter().map(|p| p.span.text.as_str()).collect();
+        let source_right = rtl::starts_right(&shown);
+        let turned = |[left, bottom, right, top]: [f32; 4]| match source_right {
+            true => [-right, bottom, -left, top],
+            false => [left, bottom, right, top],
+        };
+        for place in &mut places {
+            place.piece.text = rtl::read(&place.piece.text, source_right);
+        }
+        let read = |place: &Place| match source_right {
+            true => place.piece.clone().turned(),
+            false => place.piece.clone(),
+        };
         // Horizontal text is translated paragraph by paragraph: a sentence split by
         // links, bold words or font fallbacks is one text for the translator.
         let horizontal: Vec<usize> = (0..places.len())
             .filter(|&i| places[i].horizontal)
             .collect();
-        let pieces: Vec<_> = horizontal
-            .iter()
-            .map(|&i| places[i].piece.clone())
-            .collect();
+        let pieces: Vec<_> = horizontal.iter().map(|&i| read(&places[i])).collect();
         // Thin vertical lines are table cell borders: text does not join across them.
         let walls: Vec<(f32, f32, f32)> = page
             .objects()
@@ -435,11 +456,9 @@ pub fn translate_cancellable(
             .map(|b| b.to_rect())
             .filter(|r| r.width().value <= 2. && r.height().value >= 4.)
             .map(|r| {
-                (
-                    (r.left().value + r.right().value) / 2.,
-                    r.bottom().value,
-                    r.top().value,
-                )
+                let middle = (r.left().value + r.right().value) / 2.;
+                let [x, bottom, _, top] = turned([middle, r.bottom().value, middle, r.top().value]);
+                (x, bottom, top)
             })
             .collect();
         // Small graphics can be drawn list bullets.
@@ -450,7 +469,7 @@ pub fn translate_cancellable(
             .filter_map(|object| object.bounds().ok())
             .map(|b| b.to_rect())
             .filter(|r| r.width().value.max(r.height().value) <= 20.)
-            .map(|r| [r.left(), r.bottom(), r.right(), r.top()].map(|side| side.value))
+            .map(|r| turned([r.left(), r.bottom(), r.right(), r.top()].map(|side| side.value)))
             .collect();
         let mut groups: Vec<Vec<Vec<usize>>> = paragraphs::paragraphs(&pieces, &walls, &marks)
             .into_iter()
@@ -465,7 +484,7 @@ pub fn translate_cancellable(
                 .filter(|&i| !places[i].horizontal)
                 .map(|i| vec![vec![i]]),
         );
-        let all: Vec<_> = places.iter().map(|p| p.piece.clone()).collect();
+        let all: Vec<_> = places.iter().map(read).collect();
         // The unit holding most of a group's characters gives the paragraph its style.
         let main_unit = |group: &[Vec<usize>]| {
             let mut weight = std::collections::HashMap::new();
@@ -496,11 +515,16 @@ pub fn translate_cancellable(
             group: usize,
             line: usize,
             x: f32,
+            right: f32,
+            y: f32,
             spot: paragraphs::Spot,
             // Bottom and top of the area, relative to the baseline of its text.
             drop: (f32, f32),
             // Bottom (relative to the baseline), height and color of the underline.
             underline: Option<(f32, f32, PdfColor)>,
+            // The same for a line that is longer than the area, with its sides [left, bottom,
+            // right, top]. Firefox draws the halves of a wrapped link so and cuts them off.
+            longer: Vec<([f32; 4], (f32, f32, PdfColor))>,
             candidates: Vec<String>,
         }
         let mut links: Vec<Link> = Vec::new();
@@ -535,7 +559,7 @@ pub fn translate_cancellable(
                     group.iter().enumerate().find_map(|(l, line)| {
                         line.iter()
                             .find(|&&i| {
-                                let p = &all[i];
+                                let p = &places[i].piece;
                                 p.x < right - 0.5
                                     && p.right > left + 0.5
                                     && (bottom - 1. ..=top).contains(&p.y)
@@ -569,20 +593,42 @@ pub fn translate_cancellable(
                     .flatten()
                     .map(|&i| all[i].text.clone())
                     .collect();
+                let start = &places[lines[line][0]].piece;
+                let (from, to) = match source_right {
+                    true => (right + 0.5, start.right + 1.),
+                    false => (start.x - 1., left - 0.5),
+                };
                 before.push(page_text.inside_rect(PdfRect::new(
                     PdfPoints::new(bottom + inset),
-                    PdfPoints::new(all[lines[line][0]].x - 1.),
+                    PdfPoints::new(from),
                     PdfPoints::new(top - inset),
-                    PdfPoints::new(left - 0.5),
+                    PdfPoints::new(to),
                 )));
                 let spot =
                     paragraphs::Spot::new(&paragraphs::text(&all, lines), &before.join(" "), &text);
-                let underline = thin.iter().find_map(|(u, color)| {
-                    let middle = (u.left().value + u.right().value) / 2.;
-                    ((left..=right).contains(&middle)
-                        && u.bottom().value >= bottom - 1.
-                        && u.top().value <= top)
-                        .then_some((u.bottom().value - baseline, u.height().value, *color))
+                let below: Vec<_> = thin
+                    .iter()
+                    .filter(|(u, _)| u.bottom().value >= bottom - 1. && u.top().value <= top)
+                    .collect();
+                // The lowest one: the line under the text above can touch the area.
+                let lowest = |wanted: &dyn Fn(f32, f32) -> bool| {
+                    let lines = below.iter().copied();
+                    lines
+                        .filter(|(u, _)| wanted(u.left().value, u.right().value))
+                        .min_by(|a, b| a.0.bottom().value.total_cmp(&b.0.bottom().value))
+                };
+                let place = |(u, color): &(PdfRect, PdfColor)| {
+                    (u.bottom().value - baseline, u.height().value, *color)
+                };
+                let underline =
+                    lowest(&|start, end| (left..=right).contains(&((start + end) / 2.))).map(place);
+                let longer = lowest(&|start, end| {
+                    let (start, end) = (start - left, end - right);
+                    start <= 1. && end >= -1. && (start < -1. || end > 1.)
+                });
+                let longer = longer.map(|line| {
+                    let sides = [line.0.left(), line.0.bottom(), line.0.right(), line.0.top()];
+                    (sides.map(|side| side.value), place(line))
                 });
                 let uri = link
                     .link()
@@ -595,9 +641,12 @@ pub fn translate_cancellable(
                     group,
                     line,
                     x: left,
+                    right,
+                    y: baseline,
                     spot,
                     drop: (bottom - baseline, top - baseline),
                     underline,
+                    longer: longer.into_iter().collect(),
                     candidates: Vec::new(),
                 });
             }
@@ -606,6 +655,29 @@ pub fn translate_cancellable(
                     .cmp(&(b.group, b.line))
                     .then(a.x.total_cmp(&b.x))
             });
+            // It is longer where the link goes on: to the right if it does so on a line below,
+            // and to the left if it began above. Otherwise it is a table border or a rule.
+            let halves: Vec<bool> = links
+                .iter()
+                .map(|link| {
+                    let on = |from: f32, to: f32| {
+                        let near = 3. * (link.drop.1 - link.drop.0);
+                        let same = links.iter().filter(|other| other.uri == link.uri);
+                        same.map(|other| other.y - link.y)
+                            .any(|away| from * near < away && away < to * near && away != 0.)
+                    };
+                    let (left, right) = (link.x, link.right);
+                    link.uri.is_some()
+                        && link.longer.iter().all(|([start, _, end, _], _)| {
+                            (*end <= right + 1. || on(-1., 0.))
+                                && (*start >= left - 1. || on(0., 1.))
+                        })
+                })
+                .collect();
+            for (link, half) in links.iter_mut().zip(halves) {
+                link.longer.retain(|_| half);
+                link.underline = link.underline.or(link.longer.first().map(|l| l.1));
+            }
             // The two halves of a wrapped link become one link again.
             let mut merged: Vec<Link> = Vec::new();
             for link in links {
@@ -617,6 +689,7 @@ pub fn translate_cancellable(
                             && last.line + 1 == link.line =>
                     {
                         last.annotations.extend(link.annotations);
+                        last.longer.extend(link.longer);
                         match last.text.strip_suffix('-') {
                             Some(start) => last.text = format!("{start}{}", link.text),
                             None => last.text = format!("{} {}", last.text, link.text),
@@ -760,28 +833,133 @@ pub fn translate_cancellable(
         if replaced.iter().all(Option::is_none) {
             continue;
         }
+        // Paragraphs that are now written in the other direction start at the other edge of
+        // their column, with their bullet in front. Read before anything on the page changes.
+        let texts: String = replaced.iter().flatten().map(String::as_str).collect();
+        let mostly_right = rtl::starts_right(&texts);
+        let mut fields: Vec<Option<Vec<paragraphs::Field>>> = vec![None; groups.len()];
+        let mut moved: HashMap<usize, f32> = HashMap::new();
+        let mut moved_objects = std::collections::HashSet::new();
+        if source_right || rtl::contains(&texts) {
+            let line_box = |line: &Vec<usize>| {
+                let right = line.iter().map(|&i| all[i].right).fold(f32::MIN, f32::max);
+                let first = &all[line[0]];
+                [first.x, right, first.y, first.size]
+            };
+            let level = groups.iter().filter(|group| places[group[0][0]].horizontal);
+            let prose = level.clone().filter(|group| group.len() > 1);
+            let prose: Vec<_> = prose.flatten().map(line_box).collect();
+            let lines: Vec<_> = level.flatten().map(line_box).collect();
+            let objects: Vec<[f32; 4]> = page
+                .objects()
+                .iter()
+                .map(|object| {
+                    let b = object.bounds()?.to_rect();
+                    let sides = [b.left(), b.bottom(), b.right(), b.top()];
+                    Ok(turned(sides.map(|side| side.value)))
+                })
+                .collect::<Result<_>>()?;
+            // The edge of the text on this page.
+            let edge = lines.iter().map(|line| line[1]).fold(f32::MIN, f32::max);
+            for (g, group) in groups.iter().enumerate() {
+                check()?;
+                let Some(text) = &replaced[g] else {
+                    continue;
+                };
+                let right = rtl::contains(text) && (mostly_right || rtl::starts_right(text));
+                if right == source_right || !places[group[0][0]].horizontal {
+                    continue;
+                }
+                let own: Vec<_> = group.iter().map(line_box).collect();
+                // The bullet in front is a text or a small graphic.
+                let [start, _, y, size] = own[0];
+                let in_front = |right: f32| (-0.1..=3.).contains(&((start - right) / size));
+                let text = (0..places.len()).find(|&i| {
+                    let p = &all[i];
+                    paragraphs::is_bullet(&p.text)
+                        && in_front(p.right)
+                        && (p.y - y).abs() <= 0.4 * size
+                        && places.iter().filter(|p| p.unit == places[i].unit).count() == 1
+                });
+                let mark = || {
+                    objects.iter().enumerate().position(|(n, o)| {
+                        let (width, height) = (o[2] - o[0], o[3] - o[1]);
+                        in_front(o[2])
+                            && width.max(height) <= 0.8 * size
+                            && width.min(height) >= 0.12 * size
+                            && (y - 0.1 * size..=y + 0.8 * size).contains(&((o[1] + o[3]) / 2.))
+                            && !styles.iter().any(|style| style.members.contains(&n))
+                    })
+                };
+                let bullet = match text {
+                    Some(i) => Some((
+                        [all[i].x, all[i].right],
+                        styles[places[i].unit].members.clone(),
+                    )),
+                    None => mark().map(|n| ([objects[n][0], objects[n][2]], vec![n])),
+                };
+                let bullet = bullet.filter(|(_, members)| moved_objects.insert(members[0]));
+                let item = bullet.is_some();
+                let mut lines = paragraphs::fields(&own, item, &prose, &lines, &objects, edge);
+                let Some((bullet, members)) = bullet else {
+                    fields[g] = Some(lines);
+                    continue;
+                };
+                let away = lines[0].right - bullet[1];
+                let away = if source_right { -away } else { away };
+                for n in members {
+                    page.objects()
+                        .get(n)?
+                        .translate(PdfPoints::new(away), PdfPoints::ZERO)?;
+                }
+                if let Some(i) = text {
+                    moved.insert(i, away);
+                }
+                // The line behind the bullet, and those below it that are as far in.
+                for (line, own) in lines.iter_mut().zip(&own) {
+                    if own[0] > start - 0.5 * size {
+                        line.right -= start - bullet[0];
+                    }
+                    line.free = line.right;
+                }
+                fields[g] = Some(lines);
+            }
+        }
+        // Text that is set again as it was. Arabic letters get their joined forms back.
+        let kept_text = |place: &Place| -> String {
+            let text = &place.piece.text;
+            if !rtl::contains(text) {
+                return place.span.text.clone();
+            }
+            let line = rtl::Text::new(text, source_right || rtl::starts_right(text));
+            line.line(0..text.len())
+                .into_iter()
+                .map(|(_, c)| c)
+                .collect()
+        };
         // A character that the replacement font of a style lacks comes from a further font.
         // Each one is added to the document only once.
         let mut order: [Vec<(PathBuf, usize)>; 2] = Default::default();
-        let texts: String = replaced.iter().flatten().map(String::as_str).collect();
         for bold in [false, true] {
             let has = |i: usize| styles[places[i].unit].bold == bold;
             let changed = groups
                 .iter()
                 .zip(&replaced)
                 .filter(|(group, _)| group.iter().flatten().any(|&i| has(i)))
-                .filter_map(|(_, text)| text.as_deref());
+                .filter_map(|(_, text)| Some(rtl::written(text.as_deref()?)))
+                .collect::<String>();
             let kept = (0..places.len())
                 .filter(|&i| {
                     has(i) && (styles[places[i].unit].type3 || styles[places[i].unit].local)
                 })
-                .map(|i| places[i].span.text.as_str());
+                .map(|i| kept_text(&places[i]))
+                .collect::<String>();
             let paths: BTreeSet<_> = styles
                 .iter()
                 .filter(|s| s.bold == bold)
                 .map(|s| &s.local_font)
                 .collect();
-            let mut missing: BTreeSet<char> = changed.chain(kept).flat_map(str::chars).collect();
+            let mut missing: BTreeSet<char> = kept.chars().chain(changed.chars()).collect();
             missing.retain(|c| {
                 !c.is_control() && paths.iter().any(|path| !fonts[*path].1.contains_key(c))
             });
@@ -855,8 +1033,7 @@ pub fn translate_cancellable(
                 && places
                     .iter()
                     .filter(|p| p.unit == u)
-                    .flat_map(|p| p.span.text.chars())
-                    .all(|c| font_of(style, c).is_some());
+                    .all(|p| kept_text(p).chars().all(|c| font_of(style, c).is_some()));
             changed_units[u] |= known;
             styles[u].local |= known;
         }
@@ -935,11 +1112,15 @@ pub fn translate_cancellable(
                 if owner[i].is_some_and(|g| replaced[g].is_some()) {
                     continue;
                 }
+                let shown = match style.local {
+                    true => kept_text(place),
+                    false => place.span.text.clone(),
+                };
                 objects.extend(make(
                     style,
-                    &place.span.text,
+                    &shown,
                     style.local,
-                    (place.piece.x, place.piece.y),
+                    (place.piece.x + moved.get(&i).unwrap_or(&0.), place.piece.y),
                     place.span.width,
                     None,
                 )?);
@@ -948,43 +1129,144 @@ pub fn translate_cancellable(
                 let group = &groups[g];
                 let main = &styles[main_unit(group)];
                 let translated = replaced[g].as_deref().unwrap();
+                let source = paragraphs::text(&all, group);
                 // The styled parts found in the translation, in a font that has their glyphs.
-                let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
-                let mut range_units = Vec::new();
-                for (unit, candidates, spot) in &styled[g] {
-                    // A symbol or number is only safe to style when it occurs once.
-                    let certain = candidates
-                        .iter()
-                        .any(|c| c.chars().any(char::is_alphabetic))
-                        || paragraphs::count(translated, &candidates[0]) == 1;
-                    if certain
-                        && let Some(range) =
-                            paragraphs::find(translated, candidates, &ranges, *spot)
-                        && translated[range.clone()]
+                // A symbol or number is only safe to style when it occurs once.
+                let parts: Vec<_> = styled[g]
+                    .iter()
+                    .filter(|(_, candidates, _)| {
+                        let mut letters = candidates.iter().flat_map(|c| c.chars());
+                        letters.any(char::is_alphabetic)
+                            || paragraphs::count(translated, &candidates[0]) == 1
+                    })
+                    .collect();
+                let words: Vec<_> = parts
+                    .iter()
+                    .map(|(_, words, spot)| (&words[..], *spot))
+                    .collect();
+                let (range_units, ranges): (Vec<usize>, Vec<std::ops::Range<usize>>) = parts
+                    .iter()
+                    .zip(paragraphs::find(&source, translated, &words, true))
+                    .filter_map(|((unit, ..), range)| Some((*unit, range?)))
+                    .filter(|(unit, range)| {
+                        let letters = rtl::written(&translated[range.clone()]);
+                        letters
                             .chars()
                             .all(|c| font_of(&styles[*unit], c).is_some())
-                    {
-                        ranges.push(range);
-                        range_units.push(*unit);
-                    }
-                }
+                    })
+                    .unzip();
                 let style_of = |token: &paragraphs::Token| {
                     token.style.map_or(main, |s| &styles[range_units[s]])
                 };
                 // A link is the same occurrence of its words as in the original: the same
                 // word may occur elsewhere in the paragraph without being a link.
-                let mut found: Vec<(usize, std::ops::Range<usize>)> = Vec::new();
-                let mut taken = Vec::new();
-                for (n, link) in links.iter().enumerate().filter(|(_, l)| l.group == g) {
-                    if let Some(range) =
-                        paragraphs::find(translated, &link.candidates, &taken, link.spot)
-                    {
-                        taken.push(range.clone());
-                        found.push((n, range));
+                let own: Vec<usize> = (0..links.len()).filter(|&n| links[n].group == g).collect();
+                let parts: Vec<_> = own
+                    .iter()
+                    .map(|&n| (&links[n].candidates[..], links[n].spot))
+                    .collect();
+                let found: Vec<(usize, std::ops::Range<usize>)> = own
+                    .into_iter()
+                    .zip(paragraphs::find(&source, translated, &parts, false))
+                    .filter_map(|(n, range)| Some((n, range?)))
+                    .collect();
+                let first = &places[group[0][0]];
+                let from_right = (source_right || rtl::contains(translated))
+                    .then(|| rtl::Text::new(translated, fields[g].is_some() != source_right));
+                if let Some(text) = from_right.as_ref().filter(|_| first.horizontal) {
+                    let tokens = paragraphs::tokens(translated, &ranges);
+                    let width: Vec<f32> = tokens
+                        .iter()
+                        .map(|t| {
+                            let word = rtl::written(&translated[t.start..t.end]);
+                            measure(style_of(t), &word)
+                        })
+                        .collect();
+                    let space: Vec<f32> =
+                        tokens.iter().map(|t| measure(style_of(t), " ")).collect();
+                    let mut lines = fields[g].clone().unwrap_or_else(|| {
+                        // Such as a sentence from left to right with a few Arabic words.
+                        let rooms = paragraphs::rooms(&all, group).into_iter().zip(group);
+                        let field = |(room, line): (f32, &Vec<usize>)| {
+                            let (left, y) = (all[line[0]].x, all[line[0]].y);
+                            let free = left + first.span.available * main.matrix.a();
+                            let (right, centered) = (left + room, false);
+                            paragraphs::Field {
+                                left,
+                                right,
+                                centered,
+                                free,
+                                y,
+                            }
+                        };
+                        rooms.map(field).collect()
+                    });
+                    if let [line] = &mut lines[..] {
+                        let gaps = tokens.iter().zip(&space).filter(|(t, _)| t.spaced);
+                        let whole = width.iter().sum::<f32>() + gaps.map(|(_, w)| w).sum::<f32>();
+                        line.right = line.right.max((line.left + whole).min(line.free));
                     }
+                    let rooms: Vec<f32> = lines.iter().map(|l| l.right - l.left).collect();
+                    let (words, scale) = paragraphs::fill(&tokens, &width, &space, &rooms, 0.26);
+                    let mut areas: Vec<Areas> = vec![Vec::new(); found.len()];
+                    for (line, range) in lines.iter().zip(words) {
+                        if range.is_empty() {
+                            continue;
+                        }
+                        let line_text = tokens[range.start].start..tokens[range.end - 1].end;
+                        // From left to right on the page, each with its style and width.
+                        let characters: Vec<_> = text
+                            .line(line_text)
+                            .into_iter()
+                            .map(|(at, c)| {
+                                let range = ranges.iter().position(|r| r.contains(&at));
+                                let unit = range.map(|n| range_units[n]);
+                                let style = unit.map_or(main, |u| &styles[u]);
+                                let width = measure(style, c.encode_utf8(&mut [0; 4])) * scale;
+                                (at, c, unit, width)
+                            })
+                            .collect();
+                        let total: f32 = characters.iter().map(|c| c.3).sum();
+                        let start = match fields[g] {
+                            _ if line.centered => {
+                                line.left + ((line.right - line.left - total) / 2.).max(0.)
+                            }
+                            Some(_) => line.right - total,
+                            None => line.left,
+                        };
+                        let mut x = if source_right { -start - total } else { start };
+                        for run in characters.chunk_by(|a, b| a.2 == b.2) {
+                            let style = run[0].2.map_or(main, |u| &styles[u]);
+                            let shown: String = run.iter().map(|c| c.1).collect();
+                            let origin = (x, line.y);
+                            objects.extend(make(style, &shown, true, origin, 0., Some(scale))?);
+                            for (at, _, _, width) in run {
+                                let links = found.iter().zip(&mut areas);
+                                for (_, areas) in links.filter(|((_, r), _)| r.contains(at)) {
+                                    match areas.last_mut() {
+                                        Some(area)
+                                            if area.2 == line.y && (x - area.1).abs() < 0.01 =>
+                                        {
+                                            area.1 = x + width;
+                                        }
+                                        _ => areas.push((x, x + width, line.y)),
+                                    }
+                                }
+                                x += width;
+                            }
+                        }
+                    }
+                    let links = found.into_iter().map(|(n, _)| n).zip(areas);
+                    moves.extend(links.filter(|(_, areas)| !areas.is_empty()));
+                    continue;
                 }
                 if group.len() == 1 && group[0].len() == 1 {
-                    let first = &places[group[0][0]];
+                    // Turned text only gets its letters and their order.
+                    let shown = from_right.map(|text| {
+                        let line = text.line(0..translated.len());
+                        line.into_iter().map(|(_, c)| c).collect::<String>()
+                    });
+                    let translated = shown.as_deref().unwrap_or(translated);
                     let made = make(
                         main,
                         translated,
@@ -1000,6 +1282,7 @@ pub fn translate_cancellable(
                     let left = first_part.bounds()?.left().value;
                     let width = last_part.bounds()?.right().value - left;
                     let unit = width / measure(main, translated).max(0.1);
+                    let found = found.into_iter().filter(|_| shown.is_none());
                     for (n, range) in found {
                         let to = |end: usize| left + measure(main, &translated[..end]) * unit;
                         moves.push((n, vec![(to(range.start), to(range.end), first.piece.y)]));
@@ -1113,9 +1396,11 @@ pub fn translate_cancellable(
             .filter(|(_, lines)| lines.is_some())
             .flat_map(|(group, _)| group.iter())
             .map(|line| {
-                let right = line.iter().map(|&i| all[i].right).fold(f32::MIN, f32::max);
-                let size = line.iter().map(|&i| all[i].size).fold(0., f32::max);
-                (all[line[0]].x, right, all[line[0]].y, size)
+                let pieces = line.iter().map(|&i| &places[i].piece);
+                let left = pieces.clone().map(|p| p.x).fold(f32::MAX, f32::min);
+                let right = pieces.clone().map(|p| p.right).fold(f32::MIN, f32::max);
+                let size = pieces.map(|p| p.size).fold(0., f32::max);
+                (left, right, all[line[0]].y, size)
             })
             .collect();
         let underlines: Vec<usize> = page
@@ -1127,13 +1412,16 @@ pub fn translate_cancellable(
             .filter(|(_, rect)| {
                 let (left, right) = (rect.left().value, rect.right().value);
                 let (bottom, top) = (rect.bottom().value, rect.top().value);
-                changed_lines.iter().any(|&(x, end, y, size)| {
-                    top - bottom <= 0.15 * size + 0.5
-                        && left >= x - 1.
-                        && right <= end + 1.
-                        && bottom >= y - 0.4 * size
-                        && top <= y + 0.5 * size
-                })
+                let longer = links.iter().filter(|link| replaced[link.group].is_some());
+                let same = |(sides, _): &([f32; 4], _)| *sides == [left, bottom, right, top];
+                longer.flat_map(|link| &link.longer).any(same)
+                    || changed_lines.iter().any(|&(x, end, y, size)| {
+                        top - bottom <= 0.15 * size + 0.5
+                            && left >= x - 1.
+                            && right <= end + 1.
+                            && bottom >= y - 0.4 * size
+                            && top <= y + 0.5 * size
+                    })
             })
             .map(|(index, _)| index)
             .collect();
@@ -1795,6 +2083,128 @@ mod tests {
             for text in texts {
                 assert!(plain(&written).contains(&plain(text)), "{text}: {written}");
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "Requires embedded PDFium and replacement system fonts"]
+    fn arabic_is_written_from_right_to_left_and_read_again() -> Result<()> {
+        let pdfium = library()?;
+        let mut doc = pdfium.create_new_pdf()?;
+        let regular = doc.fonts_mut().helvetica();
+        let bold = doc.fonts_mut().helvetica_bold();
+        let italic = doc.fonts_mut().helvetica_oblique();
+        let mut page = doc.pages_mut().create_page_at_end(PdfPagePaperSize::a4())?;
+        for (x, y, text, font) in [
+            (50., 760., "A bold title", bold),
+            (
+                50.,
+                700.,
+                "The first line of a paragraph about the city",
+                regular,
+            ),
+            (
+                50.,
+                684.,
+                "of Berlin goes on in the second line (1949)",
+                regular,
+            ),
+            (50., 668., "and ends in the third one.", regular),
+            (50., 640., "Words in italics", italic),
+            (54., 610., "\u{2022}", bold),
+            (66., 610., "An item", regular),
+            (54., 594., "\u{2022}", bold),
+            (66., 594., "Another item", regular),
+        ] {
+            page.objects_mut().create_text_object(
+                PdfPoints::new(x),
+                PdfPoints::new(y),
+                text,
+                font,
+                PdfPoints::new(12.),
+            )?;
+        }
+        drop(page);
+        let paragraph = "السطر الأول من فقرة عن مدينة Berlin يستمر في السطر الثاني (1949) ثم ينتهي في السطر الثالث، وهو لا يزال قصيرا.";
+        let texts = [
+            ("A bold", "عنوان عريض"),
+            ("The", paragraph),
+            ("Words", "كلمات مائلة"),
+            ("An item", "بند أول"),
+            ("Another", "البند الآخر"),
+        ];
+        let output = translate(doc.save_to_bytes()?, |text| {
+            let found = texts.iter().find(|(start, _)| text.starts_with(start));
+            Ok(found.map_or(text, |(_, arabic)| arabic).to_owned())
+        })?;
+        let read = pdfium.load_pdf_from_byte_vec(output.clone(), None)?;
+        let page = read.pages().get(0)?;
+        // The fonts of Windows give a space the name of the one that does not break.
+        let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        // All lines end at the right edge of the paragraph, the items after their bullets.
+        let mut ends: std::collections::BTreeMap<i32, (f32, String)> = Default::default();
+        let picture = page.render_with_config(&PdfRenderConfig::new().set_target_width(1190))?;
+        let (pixels, row) = (picture.as_raw_bytes(), 4 * picture.width() as usize);
+        let scale = picture.width() as f32 / page.width().value;
+        for object in page.objects().iter() {
+            let text = object.as_text_object().unwrap();
+            let (y, bounds) = (text.matrix()?.f() as i32, object.bounds()?.to_rect());
+            let right = bounds.right().value;
+            if ends.get(&y).is_none_or(|end| end.0 < right) {
+                ends.insert(y, (right, text.text()));
+            }
+            let at = |side: f32| (side * scale) as usize;
+            let height = page.height().value;
+            let ink = (at(height - bounds.top().value)..at(height - bounds.bottom().value))
+                .flat_map(|y| {
+                    &pixels[y * row + 4 * at(bounds.left().value)
+                        ..y * row + 4 * at(bounds.right().value)]
+                })
+                .any(|v| *v < 128);
+            assert!(ink || text.text().trim().is_empty(), "{:?}", text.text());
+        }
+        for y in [760, 684, 610, 594] {
+            assert!((ends[&y].0 - ends[&700].0).abs() < 3., "{y}: {ends:?}");
+        }
+        assert!([610, 594].iter().all(|y| ends[y].1.trim() == "\u{2022}"));
+        // Joined letters are narrower than single ones, and the first is on the right.
+        let title = texts[0].1;
+        let data = std::fs::read(font_path("Helvetica", true, false)?)?;
+        let widths = truetype::widths(truetype::Font(&data, 0)).unwrap();
+        let single: f32 = title.chars().map(|c| 12. * widths[&c]).sum();
+        let objects = page.objects();
+        let object = objects.iter().find(|o| {
+            o.as_text_object()
+                .is_some_and(|text| plain(&text.text()) == title)
+        });
+        assert!(object.unwrap().bounds()?.width().value < 0.9 * single);
+        let page_text = page.text()?;
+        let line = page_text.chars();
+        let place = |c| {
+            line.iter()
+                .find(|a| a.unicode_char() == Some(c))
+                .unwrap()
+                .origin_x()
+        };
+        assert!(place('ع')? > place('و')? && place('و')? > place('ض')?);
+        // The app can read its own Arabic PDF, and German text starts on the left again.
+        let mut calls = Vec::new();
+        let back = translate(output, |text| {
+            calls.push(plain(text));
+            Ok("Deutscher Text".into())
+        })?;
+        for (_, text) in texts {
+            assert!(calls.iter().any(|call| call == text), "{text}: {calls:?}");
+        }
+        let read = pdfium.load_pdf_from_byte_vec(back, None)?;
+        for object in read.pages().get(0)?.objects().iter() {
+            let bounds = object.bounds()?.to_rect();
+            let blank = bounds.width().value < 0.1;
+            assert!(
+                blank || (45. ..80.).contains(&bounds.left().value),
+                "{bounds:?}"
+            );
         }
         Ok(())
     }

@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- PDF: a translation into Arabic is refused with a hint. The letters came out unconnected and in the wrong order. Word and PowerPoint files are not affected.
+- PDF: Arabic works, as the target and as the source. The letters are joined, and the lines run from right to left and start at the right edge of their column, also in lists and tables. Before, the letters came out unconnected and in the reverse order, and an Arabic PDF was sent to the translator backwards.
+- PDF: a bold or italic name keeps its style when it is translated differently within the sentence than on its own ("Teutschland" → «Германия»). It is recognized by its quotation marks, also when the translation adds some. A word elsewhere in the paragraph no longer becomes italic instead.
+- PDF: the underline of a link over several lines moves with its words. Parts of it stayed where they were in a PDF from Firefox.
 - Linux: text recognition says so when it cannot read the chosen language (Russian, Ukrainian, Bulgarian, Greek, Chinese, Korean or Arabic). It returned random letters.
 - Gemini: an answer that stops before the end of the text is an error. The part that arrived counted as the whole translation.
 - Linux: a saved document has the usual file permissions, so that others can open it in a shared folder.

@@ -65,7 +65,7 @@ Pointer placement on KDE Wayland reads the compositor's current cursor through a
 
 ## Document limitations
 
-PDF translation preserves independently positioned cells and keeps numeric values in their original columns. It does not implement complete table reflow. Long translations are fitted within the original space or rejected if they cannot fit readably. Scanned-image PDFs and nested Form XObjects are not supported by the PDF translation path; signed PDFs are rejected. Image OCR is available separately. Office layout also depends on the fonts and application used to open the result. Translations of a PDF into Chinese, Japanese or Korean use the fonts of Windows. On Linux they need Noto Sans CJK (`sudo apt install fonts-noto-cjk` or `sudo pacman -S noto-fonts-cjk`); the app says so before the translation if it is missing.
+PDF translation preserves independently positioned cells and keeps numeric values in their original columns. It does not implement complete table reflow. Long translations are fitted within the original space or rejected if they cannot fit readably. Scanned-image PDFs and nested Form XObjects are not supported by the PDF translation path; signed PDFs are rejected. Image OCR is available separately. Office layout also depends on the fonts and application used to open the result. Translations of a PDF into Chinese, Japanese or Korean use the fonts of Windows. On Linux they need Noto Sans CJK (`sudo apt install fonts-noto-cjk` or `sudo pacman -S noto-fonts-cjk`); the app says so before the translation if it is missing. Arabic text is written from right to left with joined letters and without vowel marks; the columns of a table stay in their order.
 
 ## Development
 

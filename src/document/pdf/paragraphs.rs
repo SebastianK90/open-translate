@@ -2,6 +2,7 @@
 //! bold words or font fallbacks is translated as one text, then sets the
 //! translation over the original lines at one size, like a text editor.
 //! Page coordinates, y grows upwards.
+use std::ops::Range;
 
 #[derive(Clone, Debug)]
 pub(super) struct Piece {
@@ -10,6 +11,13 @@ pub(super) struct Piece {
     pub y: f32,
     pub right: f32,
     pub size: f32,
+}
+impl Piece {
+    /// Seen from behind the page, where text from right to left starts on the left.
+    pub fn turned(mut self) -> Self {
+        (self.x, self.right) = (-self.right, -self.x);
+        self
+    }
 }
 
 /// Lines top to bottom, each with its pieces in reading order (indices into the input).
@@ -155,7 +163,7 @@ pub(super) fn paragraphs(
 
 /// A list bullet: one mark such as "▪" or "–" on its own, before the item text. Word uses
 /// symbol fonts, whose characters have codes from U+F000.
-fn is_bullet(text: &str) -> bool {
+pub(super) fn is_bullet(text: &str) -> bool {
     let mark = text.trim();
     mark.chars().count() == 1
         && ("•▪▫◦‣●○■□·–—-*►▸➢✓✔→".contains(mark)
@@ -319,7 +327,7 @@ pub(super) fn text(pieces: &[Piece], paragraph: &Paragraph) -> String {
         }
         text.push_str(&next);
     }
-    text
+    super::rtl::paired(text)
 }
 
 /// The room of each line: its own width, so lines beside a picture stay short. The last
@@ -339,6 +347,73 @@ pub(super) fn rooms(pieces: &[Piece], paragraph: &Paragraph) -> Vec<f32> {
         rooms[n] = rooms[n].max(right(above) - pieces[last[0]].x);
     }
     rooms
+}
+
+/// Where a line of a paragraph that is now written in the other direction goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Field {
+    pub left: f32,
+    /// The line ends here on the right, unless it is `centered` between both sides.
+    pub right: f32,
+    pub centered: bool,
+    /// How far to the right a single line may grow when it does not fit.
+    pub free: f32,
+    pub y: f32,
+}
+
+/// The original starts at the left edge of its column, and an Arabic translation starts at
+/// the right edge. A page does not say where that is, so it is taken from the lines that
+/// start at the same place, for a paragraph from those of other paragraphs, and for a list
+/// `item` also from paragraphs further out. `own` are the lines of the paragraph, `prose`
+/// those of all paragraphs with several lines and `lines` all of the page, each as [left,
+/// right, baseline, size]; `objects` is everything on the page as [left, bottom, right,
+/// top], which a line does not grow into.
+pub(super) fn fields(
+    own: &[[f32; 4]],
+    item: bool,
+    prose: &[[f32; 4]],
+    lines: &[[f32; 4]],
+    objects: &[[f32; 4]],
+    page_right: f32,
+) -> Vec<Field> {
+    let near = |a: f32, b: f32| (a - b).abs() <= 1.;
+    let middle = |line: &[f32; 4]| (line[0] + line[1]) / 2.;
+    let first = own[0];
+    let further = |line: &[f32; 4]| (first[0] - line[0]) / first[3];
+    let column = |line: &&[f32; 4]| (-0.15..=0.15).contains(&further(line));
+    let centered = match own.len() {
+        // The line itself is one of those of the page.
+        1 => !item && lines.iter().filter(column).count() < 2,
+        _ => {
+            own.iter().all(|line| near(middle(line), middle(&first)))
+                && !own.iter().all(|line| near(line[0], first[0]))
+        }
+    };
+    let same = if own.len() > 1 { prose } else { lines };
+    let outer = prose
+        .iter()
+        .filter(|line| item && (0. ..=4.).contains(&further(line)));
+    let around = same.iter().filter(column).chain(outer);
+    let rights = own.iter().chain(around).map(|line| line[1]);
+    let edge = rights.fold(f32::MIN, f32::max);
+    own.iter()
+        .map(|&[left, right, y, size]| {
+            let free = objects
+                .iter()
+                .filter(|o| o[0] >= right - 0.5 && o[1] < y + 0.7 * size && o[3] > y)
+                .map(|o| o[0] - 0.3 * size)
+                .fold(page_right, f32::min)
+                .max(right);
+            let right = if centered { right } else { edge.min(free) };
+            Field {
+                left,
+                right,
+                centered,
+                free,
+                y,
+            }
+        })
+        .collect()
 }
 
 /// A piece of a translation set as one unit: a word, or the part of a word on one side
@@ -362,7 +437,7 @@ fn unspaced(c: char) -> bool {
 
 /// Splits a translation into tokens: words, also cut where a style range begins or
 /// ends. Scripts without spaces may break between any two characters.
-pub(super) fn tokens(text: &str, styles: &[std::ops::Range<usize>]) -> Vec<Token> {
+pub(super) fn tokens(text: &str, styles: &[Range<usize>]) -> Vec<Token> {
     // Closing punctuation never starts a line.
     let closing = |c: char| "、。，．・：；！？）］｝」』】〉》〕".contains(c);
     let style = |at: usize| styles.iter().position(|r| r.contains(&at));
@@ -408,9 +483,9 @@ pub(super) fn fill(
     space: &[f32],
     rooms: &[f32],
     min: f32,
-) -> (Vec<std::ops::Range<usize>>, f32) {
+) -> (Vec<Range<usize>>, f32) {
     // Words: runs of tokens without a possible break inside.
-    let mut words: Vec<(std::ops::Range<usize>, f32)> = Vec::new();
+    let mut words: Vec<(Range<usize>, f32)> = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
         let gap = if token.spaced { space[i] } else { 0. };
         match words.last_mut() {
@@ -421,15 +496,15 @@ pub(super) fn fill(
             _ => words.push((i..i + 1, width[i])),
         }
     }
-    let gap = |range: &std::ops::Range<usize>| {
+    let gap = |range: &Range<usize>| {
         if tokens[range.start].spaced {
             space[range.start]
         } else {
             0.
         }
     };
-    let set = |scale: f32| -> (Vec<std::ops::Range<usize>>, bool) {
-        let mut lines: Vec<std::ops::Range<usize>> = vec![0..0; rooms.len()];
+    let set = |scale: f32| -> (Vec<Range<usize>>, bool) {
+        let mut lines: Vec<Range<usize>> = vec![0..0; rooms.len()];
         let (mut line, mut used, mut fits) = (0, 0f32, true);
         let mut started = false;
         for (range, w) in &words {
@@ -479,7 +554,7 @@ pub(super) fn fill(
 }
 
 /// Every place where `needle` stands in `text` as whole words, case-insensitive.
-fn occurrences(text: &str, needle: &str) -> Vec<std::ops::Range<usize>> {
+fn occurrences(text: &str, needle: &str) -> Vec<Range<usize>> {
     // Lowercasing can change byte lengths (İ); then positions would not match the
     // text, so search with case as it is.
     let exact = text.to_lowercase().len() != text.len();
@@ -524,6 +599,49 @@ fn bare(text: &str) -> &str {
     }
 }
 
+/// The texts between quotation marks. Languages use the same marks differently („a“, “a”,
+/// »a«), so every second one ends a quotation.
+fn quotes(text: &str) -> Vec<Range<usize>> {
+    let mut marks = text.match_indices(QUOTATION_MARKS);
+    std::iter::from_fn(|| {
+        let (start, mark) = marks.next()?;
+        Some(start + mark.len()..marks.next()?.0)
+    })
+    .collect()
+}
+const QUOTATION_MARKS: [char; 10] = ['„', '“', '”', '"', '«', '»', '「', '」', '『', '』'];
+
+/// Pairs the places of `a` and `b` (0 to 1) in their order, so that together they are as
+/// close as possible. When one has more places than the other, some stay without a partner.
+fn pairs(a: &[f32], b: &[f32]) -> Vec<(usize, usize)> {
+    if a.len() > b.len() {
+        return pairs(b, a).into_iter().map(|(b, a)| (a, b)).collect();
+    }
+    if a.len() * b.len() > 1_000_000 {
+        return Vec::new();
+    }
+    // away[i][j]: the distance of the first i places of `a` to their partners among the
+    // first j of `b`.
+    let mut away = vec![vec![0f32; b.len() + 1]];
+    for i in 1..=a.len() {
+        let mut row = vec![f32::INFINITY; b.len() + 1];
+        for j in i..=b.len() {
+            row[j] = row[j - 1].min(away[i - 1][j - 1] + (a[i - 1] - b[j - 1]).abs());
+        }
+        away.push(row);
+    }
+    let (mut i, mut j) = (a.len(), b.len());
+    let mut found = Vec::new();
+    while i > 0 {
+        if away[i][j] < away[i][j - 1] {
+            i -= 1;
+            found.push((i, j - 1));
+        }
+        j -= 1;
+    }
+    found
+}
+
 /// Where a styled part (a bold name, a link) stands in the original paragraph.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Spot {
@@ -532,57 +650,127 @@ pub(super) struct Spot {
     total: usize,
     /// How far into the paragraph it is (0 to 1).
     at: f32,
+    /// It is all of this quotation of the paragraph.
+    quotation: Option<usize>,
 }
 impl Spot {
     pub(super) fn new(paragraph: &str, before: &str, part: &str) -> Self {
+        let n = quotes(before).len();
+        let quotation = quotes(paragraph).into_iter().nth(n);
         Self {
             nth: count(before, bare(part)),
             total: count(paragraph, bare(part)),
             at: before.len() as f32 / paragraph.len().max(1) as f32,
+            quotation: quotation
+                .is_some_and(|words| bare(&paragraph[words]) == bare(part))
+                .then_some(n),
         }
     }
 }
 
-/// Where a styled part of the original is in the translation: one of the `candidates` found
-/// as whole words, case-insensitive, outside `taken`. Failing that, the free words spelled
-/// most like a candidate: a name written in another script or with another ending.
-/// The same words may occur elsewhere without the style, and a name that stayed
-/// ("Teutschland") can have its own translation ("Alemania") elsewhere. So words that occur
-/// as often as in the original are matched by their order, and otherwise the place closest
-/// to the original one wins.
+fn overlap(a: &Range<usize>, b: &Range<usize>) -> bool {
+    a.start < b.end && b.start < a.end
+}
+
+/// Where the parts of the original in another style (bold names, links) are in the
+/// translation. Each part has the texts to look for: its own translation, which can differ
+/// from the words in the paragraph, and the original. The surest ways to find a part come
+/// first for all of them, so that none takes the place of another.
 pub(super) fn find(
+    source: &str,
     text: &str,
-    candidates: &[String],
-    taken: &[std::ops::Range<usize>],
-    spot: Spot,
-) -> Option<std::ops::Range<usize>> {
-    let overlap =
-        |a: &std::ops::Range<usize>, b: &std::ops::Range<usize>| a.start < b.end && b.start < a.end;
-    let free = |r: &std::ops::Range<usize>| !taken.iter().any(|t| overlap(t, r));
-    let closer = |a: &&std::ops::Range<usize>, b: &&std::ops::Range<usize>| {
-        let away =
-            |r: &std::ops::Range<usize>| (r.start as f32 - spot.at * text.len() as f32).abs();
-        away(a).total_cmp(&away(b))
+    parts: &[(&[String], Spot)],
+    styled: bool,
+) -> Vec<Option<Range<usize>>> {
+    let share = |text: &str, places: &[Range<usize>]| -> Vec<f32> {
+        let length = text.len().max(1) as f32;
+        places.iter().map(|r| r.start as f32 / length).collect()
     };
-    let (mut found, mut ordered) = (Vec::new(), Vec::new());
-    for candidate in candidates {
-        for words in [candidate.as_str(), bare(candidate)] {
-            let all = occurrences(text, words);
-            if all.len() == spot.total {
-                ordered.extend(all.get(spot.nth).filter(|r| free(r)).cloned());
+    let there = quotes(text);
+    let partners = pairs(&share(source, &quotes(source)), &share(text, &there));
+    // Quotation marks that only the translation has: it puts them around words that the
+    // original makes italic or bold.
+    let added: Vec<_> = (0..there.len())
+        .filter(|n| !partners.iter().any(|(_, to)| to == n))
+        .map(|n| there[n].clone())
+        .collect();
+    let mut found: Vec<Option<Range<usize>>> = vec![None; parts.len()];
+    for step in 0..4 {
+        for (n, (candidates, spot)) in parts.iter().enumerate() {
+            if found[n].is_some() {
+                continue;
             }
-            found.extend(all.into_iter().filter(free));
+            let free = |r: &Range<usize>| !found.iter().flatten().any(|taken| overlap(taken, r));
+            let words = candidates
+                .iter()
+                .any(|c| c.chars().any(char::is_alphabetic));
+            let place = match step {
+                0 => exact(text, candidates, free, *spot),
+                1 => spot.quotation.and_then(|quotation| {
+                    let (_, to) = partners.iter().find(|(from, _)| *from == quotation)?;
+                    let inside = there[*to].clone();
+                    // The marks belong to the part if they did in the original.
+                    let marked = candidates.last()?.starts_with(QUOTATION_MARKS);
+                    let mark = |c: Option<char>| c.filter(|_| marked).map_or(0, char::len_utf8);
+                    let (before, after) = (&text[..inside.start], &text[inside.end..]);
+                    let start = inside.start - mark(before.chars().next_back());
+                    Some(start..inside.end + mark(after.chars().next())).filter(free)
+                }),
+                2 => alike(text, candidates, free, *spot),
+                _ if styled && words => {
+                    let away =
+                        |r: &Range<usize>| (r.start as f32 / text.len() as f32 - spot.at).abs();
+                    let near = added.iter().filter(|r| free(r) && away(r) < 0.15);
+                    near.min_by(|a, b| away(a).total_cmp(&away(b))).cloned()
+                }
+                _ => None,
+            };
+            found[n] = place;
         }
     }
-    if let Some(best) = ordered
-        .iter()
-        .min_by(closer)
-        .or_else(|| found.iter().min_by(closer))
-    {
-        let whole = found.iter().filter(|r| overlap(r, best));
-        return whole.max_by_key(|r| r.len()).cloned();
-    }
-    let spans = words(text);
+    found
+}
+
+/// The place closest to the one in the original comes first.
+fn closer(text: &str, spot: Spot, a: &Range<usize>, b: &Range<usize>) -> std::cmp::Ordering {
+    let away = |r: &Range<usize>| (r.start as f32 - spot.at * text.len() as f32).abs();
+    away(a).total_cmp(&away(b))
+}
+
+/// One of the `candidates` as whole words, case-insensitive. The same words may occur
+/// elsewhere without the style, and a name that stayed ("Teutschland") can have its own
+/// translation ("Alemania") elsewhere. So when there are as many places as in the original
+/// their order decides, and otherwise the place closest to the original one wins.
+fn exact(
+    text: &str,
+    candidates: &[String],
+    free: impl Fn(&Range<usize>) -> bool,
+    spot: Spot,
+) -> Option<Range<usize>> {
+    let words = candidates.iter().flat_map(|c| [c.as_str(), bare(c)]);
+    let mut places: Vec<_> = words.flat_map(|words| occurrences(text, words)).collect();
+    // The same words with and without their quotation marks are one place, the longer one.
+    places.sort_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
+    places.dedup_by(|next, last| overlap(next, last));
+    let same = (places.len() == spot.total).then(|| places.get(spot.nth));
+    same.flatten()
+        .filter(|r| free(r))
+        .or_else(|| {
+            let places = places.iter().filter(|r| free(r));
+            places.min_by(|a, b| closer(text, spot, a, b))
+        })
+        .cloned()
+}
+
+/// The free words spelled most like a candidate: a name written in another script or with
+/// another ending.
+fn alike(
+    text: &str,
+    candidates: &[String],
+    free: impl Fn(&Range<usize>) -> bool,
+    spot: Spot,
+) -> Option<Range<usize>> {
+    let (spans, free) = (words(text), &free);
     candidates
         .iter()
         .flat_map(|candidate| {
@@ -609,13 +797,16 @@ pub(super) fn find(
                 .collect::<Vec<_>>()
         })
         .filter(|(score, _)| *score >= 0.6)
-        .min_by(|a, b| b.0.total_cmp(&a.0).then_with(|| closer(&&a.1, &&b.1)))
+        .min_by(|a, b| {
+            b.0.total_cmp(&a.0)
+                .then_with(|| closer(text, spot, &a.1, &b.1))
+        })
         .map(|(_, r)| r)
 }
 
 /// The byte ranges of the words (letters and digits) in `text`.
-fn words(text: &str) -> Vec<std::ops::Range<usize>> {
-    let mut spans: Vec<std::ops::Range<usize>> = Vec::new();
+fn words(text: &str) -> Vec<Range<usize>> {
+    let mut spans: Vec<Range<usize>> = Vec::new();
     for (i, c) in text.char_indices() {
         let end = i + c.len_utf8();
         match spans.last_mut() {
@@ -700,7 +891,18 @@ fn likeness(a: &str, b: &str) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{find as find_parts, *};
+
+    /// One part alone, by its words.
+    fn find(
+        text: &str,
+        candidates: &[String],
+        taken: &[Range<usize>],
+        spot: Spot,
+    ) -> Option<Range<usize>> {
+        let free = |r: &Range<usize>| !taken.iter().any(|t| overlap(t, r));
+        exact(text, candidates, free, spot).or_else(|| alike(text, candidates, free, spot))
+    }
     fn piece(text: &str, x: f32, y: f32, size: f32) -> Piece {
         // About half an em per character is close enough for these layouts.
         let right = x + text.chars().count() as f32 * size * 0.5;
@@ -945,14 +1147,14 @@ mod tests {
             .map(|t| text[t.start..t.end].chars().count() as f32 * 5.)
             .collect();
         let space = vec![5.; tokens.len()];
-        let line = |r: &std::ops::Range<usize>| {
+        let line = |r: &Range<usize>| {
             r.clone()
                 .map(|i| text[tokens[i].start..tokens[i].end].to_string())
                 .collect::<Vec<_>>()
                 .join(" ")
         };
-        let size = |r: &std::ops::Range<usize>| line(r).chars().count() as f32 * 5.;
-        let all = |lines: &[std::ops::Range<usize>]| {
+        let size = |r: &Range<usize>| line(r).chars().count() as f32 * 5.;
+        let all = |lines: &[Range<usize>]| {
             lines
                 .iter()
                 .map(line)
@@ -1086,5 +1288,94 @@ mod tests {
         assert!(!comma.breakable && !comma.spaced && comma.style.is_none());
         assert_eq!(tokens[3].style, Some(0));
         assert!(tokens[1].spaced && tokens[1].breakable);
+    }
+    #[test]
+    fn a_styled_name_is_found_by_its_quotation_marks() {
+        // On its own the name has another translation than in the paragraph, and the
+        // translation puts quotation marks around the italic words as well.
+        let de = "Das Heilige Römische Reich, ursprünglich nur als „Reich“ (lateinisch Imperium) bezeichnet, erhielt mehrere Namenszusätze: „heilig“ seit Mitte des 12. Jahrhunderts, „römisch“ seit Mitte des 13. Jahrhunderts, zudem etablierte sich im späten 15. bis 16. Jahrhundert zeitweise „deutscher Nation“ (Heiliges Römisches Reich Deutscher Nation). Erst im 16. Jahrhundert kam die Bezeichnung „Teutschland“ für die vorher so bezeichneten „deutschen Lande“ auf.[16] Bald bürgerte sich in der zeitgenössischen Literatur eine Gleichsetzung von Reich und Teutschland ein, die schließlich als Synonyma verwendet wurden (etwa durch den Hallenser Juristen Johann Peter von Ludewig 1735).[17]";
+        let ru = "Священная Римская империя, первоначально называвшаяся просто «Империя» (лат. Imperium), получила несколько дополнительных названий: «священная» — с середины XII века, «римская» — с середины XIII века; кроме того, в конце XV — XVI веках временно утвердилось название «немецкой нации» (Священная Римская империя германской нации). Лишь в XVI веке появилось обозначение «Германия» для ранее так называемых «германских земель».[16] Вскоре в современной литературе укоренилось отождествление терминов «Империя» и «Германия», которые в конечном итоге стали использоваться как синонимы (например, галленским юристом Иоганном Петером фон Людвигом в 1735 году).[17]";
+        let spot = |at: &str, part: &str| Spot::new(de, &de[..de.find(at).unwrap()], part);
+        let quoted = ["«Тевтония»".into(), "„Teutschland“".into()];
+        let empire = ["Империя".into(), "Reich".into()];
+        let italic = ["Тевтония".into(), "Teutschland".into()];
+        let parts = [
+            (&quoted[..], spot("„Teutschland“", "„Teutschland“")),
+            (&empire[..], spot("Reich und Teut", "Reich")),
+            (&italic[..], spot("Teutschland ein", "Teutschland")),
+        ];
+        let found = find_parts(de, ru, &parts, true);
+        let (first, second) = (
+            ru.find("«Германия»").unwrap(),
+            ru.rfind("«Германия»").unwrap(),
+        );
+        assert_eq!(found[0], Some(first..first + "«Германия»".len()));
+        assert_eq!(&ru[found[1].clone().unwrap()], "Империя");
+        assert!(found[1].as_ref().unwrap().start > first);
+        let mark = "«".len();
+        assert_eq!(found[2], Some(second + mark..second + "«Германия".len()));
+        // A link is only placed where its words or its own quotation are.
+        assert_eq!(find_parts(de, ru, &parts, false)[2], None);
+    }
+    #[test]
+    fn a_word_that_stayed_wins_over_its_translation_further_away() {
+        let de = "Das Adjektiv deutsch ist alt. Davor sind nur Fügungen von deutsch mit Land belegt, und die Bezeichnung wurde für Gebilde im Sprachgebiet verwendet.";
+        let ru = "Прилагательное «немецкий» старое. До этого встречаются только сочетания «deutsch» и «Land», а обозначение использовалось для образований, где говорили на немецкий язык.";
+        let words = ["немецкий".into(), "deutsch".into()];
+        let spot = Spot::new(de, &de[..de.find("deutsch mit").unwrap()], "deutsch");
+        let found = find_parts(de, ru, &[(&words[..], spot)], true);
+        assert_eq!(&ru[found[0].clone().unwrap()], "deutsch");
+    }
+    #[test]
+    fn quotations_are_paired_in_their_order() {
+        assert_eq!(quotes("„a“ »b« “c” \"d\" 「e」 5\" x").len(), 5);
+        let numbers = |found: Vec<(usize, usize)>| {
+            let mut found = found;
+            found.sort();
+            found
+        };
+        assert_eq!(numbers(pairs(&[0.1, 0.5], &[0.4, 0.9])), [(0, 0), (1, 1)]);
+        assert_eq!(numbers(pairs(&[0.5], &[0.1, 0.45, 0.9])), [(0, 1)]);
+        assert_eq!(numbers(pairs(&[0.1, 0.45, 0.9], &[0.5])), [(1, 0)]);
+        assert!(pairs(&[], &[0.5]).is_empty());
+    }
+    #[test]
+    fn lines_from_right_to_left_start_at_the_right_edge_of_their_column() {
+        // A heading, a paragraph with a picture beside its first line, and a caption.
+        let heading = [40., 120., 700., 12.];
+        let body = [
+            [40., 200., 680., 10.],
+            [40., 335., 668., 10.],
+            [40., 150., 656., 10.],
+        ];
+        let caption = [250., 280., 600., 10.];
+        let lines: Vec<_> = [heading, caption].into_iter().chain(body).collect();
+        let picture = [210., 675., 340., 695.];
+        let right = |own: &[[f32; 4]]| -> Vec<f32> {
+            let fields = fields(own, false, &body, &lines, &[picture], 340.);
+            fields.iter().map(|field| field.right).collect()
+        };
+        assert_eq!(right(&[heading]), [335.]);
+        assert_eq!(right(&body), [207., 335., 335.]);
+        // A list item starts further in, and a table has no paragraphs.
+        let item = [[60., 90., 644., 10.]];
+        assert_eq!(fields(&item, true, &body, &item, &[], 340.)[0].right, 335.);
+        let table = [[40., 70., 80., 10.], [40., 95., 60., 10.]];
+        assert_eq!(
+            fields(&table[..1], false, &[], &table, &[], 340.)[0].right,
+            95.
+        );
+        // Nothing else starts there: the caption stays below its picture.
+        let field = fields(&[caption], false, &body, &lines, &[picture], 340.)[0];
+        assert_eq!(
+            (field.right, field.free, field.centered),
+            (280., 340., true)
+        );
+        let title = [[100., 200., 500., 10.], [120., 180., 488., 10.]];
+        assert!(
+            fields(&title, false, &title, &title, &[], 340.)
+                .iter()
+                .all(|f| f.centered)
+        );
     }
 }

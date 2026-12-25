@@ -8,14 +8,13 @@ export function createDocuments({invoke,t,notify,config}){
  $('document-font').querySelector('button').onclick=()=>invoke('copy_text',{text:font}).then(()=>notify(t('✓ Kopiert')),e=>notify(String(e)));
  function refresh(){const now=config(),c=busy&&languages?languages:now;
   // A finished document can be translated again once another language is chosen.
-  const pdf=/\.pdf$/i.test(file?.name||''),needed=pdf&&['ZH','JA','KO'].includes(now.target);
+  const needed=/\.pdf$/i.test(file?.name||'')&&['ZH','JA','KO'].includes(now.target);
   if(needed&&!fontNeeded)void checkFont();fontNeeded=needed;
-  // PDFium neither joins Arabic letters nor writes from right to left.
-  const arabic=pdf&&now.target==='AR',missing=needed&&font!==null,command=missing&&font,blocked=arabic||missing,hint=$('document-font');hint.hidden=!blocked||busy;
-  hint.querySelector('p').textContent=t(arabic?'PDFs können noch nicht ins Arabische übersetzt werden. Mit Word- und PowerPoint-Dateien geht es.':command?'Für PDFs auf {language} fehlt auf diesem System die Schrift „Noto Sans CJK“. Installiere sie im Terminal, danach prüft die App von selbst neu:':'Für PDFs auf {language} fehlt auf diesem System die Schrift „Noto Sans CJK“. Installiere sie über deine Paketverwaltung, danach prüft die App von selbst neu.',{language:now.targetLabel});
-  hint.querySelector('code').textContent=command||'';for(const part of ['code','button'])hint.querySelector(part).hidden=!command;
+  const missing=needed&&font!==null,hint=$('document-font');hint.hidden=!missing||busy;
+  hint.querySelector('p').textContent=t(font?'Für PDFs auf {language} fehlt auf diesem System die Schrift „Noto Sans CJK“. Installiere sie im Terminal, danach prüft die App von selbst neu:':'Für PDFs auf {language} fehlt auf diesem System die Schrift „Noto Sans CJK“. Installiere sie über deine Paketverwaltung, danach prüft die App von selbst neu.',{language:now.targetLabel});
+  hint.querySelector('code').textContent=font||'';for(const part of ['code','button'])hint.querySelector(part).hidden=!font;
   const again=!!done&&!!languages&&(now.source!==languages.source||now.target!==languages.target);
-  $('document-source-language').textContent=c.sourceLabel;$('document-target-language').textContent=c.targetLabel;for(const id of ['document-source-language','document-target-language'])$(id).disabled=busy;$('document-upload').disabled=busy;$('document-start').disabled=!file||busy||blocked;$('document-cancel').hidden=!busy;$('document-save').hidden=!done;$('document-start').hidden=!!done&&!again;$('document-open-original').hidden=!saved;$('document-open-translation').hidden=!saved;$('document-filename').textContent=file?.name||'';
+  $('document-source-language').textContent=c.sourceLabel;$('document-target-language').textContent=c.targetLabel;for(const id of ['document-source-language','document-target-language'])$(id).disabled=busy;$('document-upload').disabled=busy;$('document-start').disabled=!file||busy||missing;$('document-cancel').hidden=!busy;$('document-save').hidden=!done;$('document-start').hidden=!!done&&!again;$('document-open-original').hidden=!saved;$('document-open-translation').hidden=!saved;$('document-filename').textContent=file?.name||'';
   // The share of texts is known once the document has been read; until then the bar runs.
   const percent=busy&&progress?.total?Math.min(100,Math.round(100*progress.count/progress.total)):null;
   $('document-status').textContent=busy?(progress?t('Übersetze: {count} Textbereiche · {characters} Zeichen',progress)+(percent===null?'':` · ${percent} %`):t('Dokument wird verarbeitet …')):done?t('Dokument ist bereit zum Speichern.'):t('Die Datei wird lokal verarbeitet. Nur der Text wird an den gewählten Übersetzungsdienst gesendet.');

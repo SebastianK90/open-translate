@@ -146,6 +146,32 @@ pub(super) fn plan_page(
     Ok(result)
 }
 
+struct Placed {
+    c: char,
+    x: f32,
+    y: f32,
+    right: f32,
+}
+
+/// Programs write Arabic text into a PDF in the order of reading or in that of the page.
+/// Here it always gets the order of the page, and plain letters instead of joined forms.
+fn left_to_right(characters: Vec<Placed>, size: f32) -> Vec<Placed> {
+    let mut out: Vec<Placed> = Vec::new();
+    for line in characters.chunk_by(|a, b| (a.y - b.y).abs() <= size * 0.4) {
+        let start = out.len();
+        for p in line {
+            for c in super::rtl::letters(p.c) {
+                out.push(Placed { c, ..*p });
+            }
+        }
+        // Some programs give a space the place of the letter behind it. Both letters of the
+        // sign "lam and alef" have its place, and lam is read first.
+        let order = |p: &Placed| (!p.c.is_whitespace(), p.c == 'ل');
+        out[start..].sort_by(|a, b| a.x.total_cmp(&b.x).then(order(a).cmp(&order(b))));
+    }
+    out
+}
+
 /// No spans means the text cannot be edited safely (zero-size text, glyphs without
 /// Unicode such as icon fonts, control characters); the caller leaves it unchanged.
 fn build_spans<'a>(
@@ -158,8 +184,7 @@ fn build_spans<'a>(
     }
     let inverse = matrix.invert();
     let size = object.unscaled_font_size().value.abs().max(1.);
-    let mut result: Vec<Span> = Vec::new();
-    let mut whitespace = String::new();
+    let mut placed: Vec<Placed> = Vec::new();
     for (n, character) in chars.enumerate() {
         ensure!(n < 30_000, "A PDF text object exceeds 15,000 characters.");
         let character = character?;
@@ -173,7 +198,17 @@ fn build_spans<'a>(
             return Ok(Vec::new());
         };
         if c.is_whitespace() {
-            whitespace.push(c);
+            let (x, y) = placed
+                .last()
+                .map_or((f32::MIN, 0.), |last| (last.x, last.y));
+            let origin = character
+                .origin_x()
+                .and_then(|x| Ok((x, character.origin_y()?)));
+            let (x, y) = origin.map_or((x, y), |(at, line)| {
+                let (at, line) = inverse.apply_to_points(at, line);
+                (at.value, line.value)
+            });
+            placed.push(Placed { c, x, y, right: x });
             continue;
         }
         let (x, y) = inverse.apply_to_points(character.origin_x()?, character.origin_y()?);
@@ -183,6 +218,18 @@ fn build_spans<'a>(
             [x, y, right].iter().all(|v| v.is_finite()),
             "Invalid PDF file."
         );
+        placed.push(Placed { c, x, y, right });
+    }
+    if placed.iter().any(|p| super::rtl::from_right(p.c)) {
+        placed = left_to_right(placed, size);
+    }
+    let mut result: Vec<Span> = Vec::new();
+    let mut whitespace = String::new();
+    for Placed { c, x, y, right } in placed {
+        if c.is_whitespace() {
+            whitespace.push(c);
+            continue;
+        }
         let separate = result.last().is_none_or(|last| {
             (y - last.y).abs() > size * 0.4 || x - (last.x + last.width) > size * 0.9
         });
