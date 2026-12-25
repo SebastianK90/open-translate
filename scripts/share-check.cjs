@@ -28,7 +28,7 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   const beforeTranslate=await page.evaluate(()=>window.calls.filter(c=>c.name==='translate').length);
   await page.keyboard.press('Control+Enter');assert.equal(await page.evaluate(()=>window.calls.filter(c=>c.name==='translate').length),beforeTranslate);
   fs.mkdirSync('docs/screenshots',{recursive:true});await page.screenshot({path:'docs/screenshots/share-light.png'});
-  await page.evaluate(()=>document.documentElement.dataset.theme='dark');await page.waitForTimeout(250);
+  await page.evaluate(()=>{document.documentElement.dataset.theme='dark';return Promise.all(document.getAnimations().map(a=>a.finished));});
   assert.equal(await page.locator('#share-teams').evaluate(el=>getComputedStyle(el).backgroundColor),await page.locator('#share-dialog').evaluate(el=>getComputedStyle(el).backgroundColor));
   await page.screenshot({path:'docs/screenshots/share-dark.png'});
   await page.mouse.click(2,2);assert.equal(await page.locator('#share-dialog').isVisible(),false);
