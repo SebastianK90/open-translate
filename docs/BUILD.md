@@ -32,7 +32,7 @@ sudo apt-get update
 sudo apt-get install -y build-essential curl file pkg-config libssl-dev \
   libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
   patchelf libxdo-dev libfuse2 gstreamer1.0-plugins-base \
-  gstreamer1.0-plugins-good gstreamer1.0-libav tesseract-ocr \
+  gstreamer1.0-plugins-good gstreamer1.0-plugins-bad xvfb tesseract-ocr \
   tesseract-ocr-eng tesseract-ocr-deu tesseract-ocr-fra tesseract-ocr-ces \
   tesseract-ocr-ita tesseract-ocr-jpn fonts-dejavu-core
 node scripts/setup-pdfium.cjs
@@ -50,7 +50,7 @@ cargo install tauri-cli --version '=2.13.1' --locked
 bash scripts/build-appimage.sh
 ```
 
-Output: `target/release/bundle/appimage/*.AppImage`. The script bundles OCR, six language models, DejaVu fonts and native media dependencies, then checks the extracted application, PDF engine, OCR initialization and media plugins. AppImage builds currently require a Debian/Ubuntu or Arch-compatible package inventory. On other Linux distributions, adapt the package names and validate the collected runtime files. FUSE is needed for normal AppImage startup; `APPIMAGE_EXTRACT_AND_RUN=1` can be used where FUSE is unavailable.
+Output: `target/release/bundle/appimage/*.AppImage`. The script bundles OCR, six language models, DejaVu fonts and native media dependencies, then checks the extracted application, PDF engine, OCR initialization and speech playback. AppImage builds currently require a Debian/Ubuntu or Arch-compatible package inventory. On other Linux distributions, adapt the package names and validate the collected runtime files. FUSE is needed for normal AppImage startup; `APPIMAGE_EXTRACT_AND_RUN=1` can be used where FUSE is unavailable.
 
 ## Checks
 

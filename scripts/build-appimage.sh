@@ -15,6 +15,16 @@ command -v tesseract >/dev/null
 mkdir -p .tools
 export APPIMAGE_EXTRACT_AND_RUN=1
 export NO_STRIP=1
+# Only what playing an MP3 needs; all plugins together bring in FFmpeg with its video codecs,
+# a third of the AppImage. WebKit streams MP3 only if there is a decoder for AAC (faad), too.
+plugins=/usr/lib/$(uname -m)-linux-gnu/gstreamer-1.0
+[[ -d "$plugins" ]] || plugins=/usr/lib/gstreamer-1.0
+export GSTREAMER_PLUGINS_DIR="$PWD/.tools/gstreamer-plugins"
+rm -rf -- "$GSTREAMER_PLUGINS_DIR"
+mkdir -p "$GSTREAMER_PLUGINS_DIR"
+for name in app audioconvert audioparsers audioresample autodetect coreelements faad id3demux mpg123 pbtypes playback pulseaudio typefindfunctions volume; do
+  cp "$plugins/libgst$name.so" "$GSTREAMER_PLUGINS_DIR/"
+done
 node <<'NODE'
 const fs = require('node:fs');
 const {execFileSync, spawnSync} = require('node:child_process');
@@ -41,6 +51,10 @@ for (const pkg of [debian ? 'tesseract-ocr' : 'tesseract', ...languages.map(lang
     files['/usr/share/doc/open-translate/ocr/' + pkg + '-' + require('node:path').basename(notice)] = notice;
   }
 }
+for (const pkg of ['base', 'good', 'bad'].map(set => 'gstreamer1.0-plugins-' + set)) {
+  const license = '/usr/share/doc/' + pkg + '/copyright';
+  if (fs.existsSync(license)) files['/usr/share/doc/open-translate/media/' + pkg + '-copyright'] = license;
+}
 for (const name of ['DejaVuSans.ttf', 'DejaVuSans-Bold.ttf', 'DejaVuSans-Oblique.ttf', 'DejaVuSans-BoldOblique.ttf']) {
   const font = (debian ? '/usr/share/fonts/truetype/dejavu/' : '/usr/share/fonts/TTF/') + name;
   if (!fs.existsSync(font)) throw new Error('Missing PDF font: ' + font);
@@ -60,6 +74,14 @@ if [[ "${#images[@]}" -ne 1 ]]; then
   echo 'Exactly one AppImage is required; clean old bundle outputs first.' >&2
   exit 1
 fi
+# Pack again with larger blocks and the highest level, which saves another 7 MB. The Tauri
+# packager has no setting for that, so this calls the tool that it brings along.
+packer="$PWD/target/release/bundle/appimage/tools/linuxdeploy-plugin-appimage.AppImage"
+mkdir "$verify_dir/packer"
+(cd "$verify_dir/packer" && "$packer" --appimage-extract >/dev/null)
+head -c "$("${images[0]}" --appimage-offset)" "${images[0]}" > "$verify_dir/runtime"
+ARCH="$(uname -m)" "$verify_dir/packer/squashfs-root/appimagetool-prefix/AppRun" --runtime-file "$verify_dir/runtime" \
+  --mksquashfs-opt=-b --mksquashfs-opt=1M --mksquashfs-opt=-Xcompression-level --mksquashfs-opt=22 "${images[0]%/*}"/*.AppDir "${images[0]}"
 (cd "$verify_dir" && "${images[0]}" --appimage-extract >/dev/null)
 appdir="$verify_dir/squashfs-root"
 bin="$appdir/usr/bin"
@@ -82,12 +104,6 @@ for executable in "$bin/open-translate" "$bin/tesseract"; do
     exit 1
   fi
 done
-if ! find "$appdir/usr" -name 'libgstplayback.so' -print -quit | grep -q .; then
-  echo 'GStreamer playback plugin missing from AppImage.' >&2
-  exit 1
-fi
-if ! find "$appdir/usr" -name 'libgstmpg123.so' -print -quit | grep -q .; then
-  echo 'GStreamer MP3 decoder missing from AppImage.' >&2
-  exit 1
-fi
+cc scripts/speech-package-check.c -o "$bin/open-translate" $(pkg-config --cflags --libs webkit2gtk-4.1) -Wl,-rpath,'$ORIGIN/../lib'
+APPDIR="$appdir" xvfb-run -a "$appdir/AppRun"
 printf 'Verified AppImage: %s\n' "${images[0]}"

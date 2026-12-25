@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.1.67 — 2026-12-25
 
 - Linux with GNOME (such as Debian 13): reading text from a screenshot works. GNOME asks once whether the app may take screenshots, but only while its window is in the foreground, and the app had already hidden it. If the desktop refuses, the message now says where to allow it.
+- Linux: the AppImage is about 92 MB instead of 155 MB. It carried FFmpeg with all its video codecs, while reading aloud only needs MP3. Nothing changes in use.
 
 ## 0.1.66 — 2026-12-25
 
