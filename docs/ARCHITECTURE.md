@@ -7,6 +7,7 @@
 - `src/capture`, `src/clipboard`, `src/hotkey`, `src/replacement`: platform-specific capture, selection, shortcut and replacement behavior.
 - `src/speech`: voice selection and playback orchestration.
 - `frontend`: static HTML, CSS and JavaScript; no framework build pipeline.
+- `vendor/tauri-plugin-single-instance`: upstream plugin with zbus 6 on Linux, until upstream moves.
 - `vendor/msedge-tts`: patched upstream speech transport, with its original license and local patch summary.
 - `tests/fixtures`: synthetic PDF regression fixtures and the embedded font's license.
 - `scripts/setup-pdfium.cjs`: hash-pinned build-time PDFium setup. `src/embedded_pdfium.rs` handles embedded engine extraction/loading and notices.

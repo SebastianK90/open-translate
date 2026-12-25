@@ -7,6 +7,7 @@ The root MIT license covers original project code. It does not replace the licen
 | Component | Origin / notices |
 | --- | --- |
 | Modified `msedge-tts` 0.4.1 | [Upstream](https://github.com/hs-CN/msedge-tts); MIT text retained in [vendor/msedge-tts/LICENSE](../vendor/msedge-tts/LICENSE). Metadata also offers Apache-2.0. See [local patches](../vendor/msedge-tts/PATCHES.md). |
+| Modified `tauri-plugin-single-instance` 2.5.5 | [Upstream](https://github.com/tauri-apps/plugins-workspace); Apache-2.0 or MIT, texts retained in [vendor/tauri-plugin-single-instance](../vendor/tauri-plugin-single-instance). See [local patch](../vendor/tauri-plugin-single-instance/PATCHES.md). |
 | DejaVu Sans subset in the synthetic CID PDF fixture | [Original font license](../tests/fixtures/DEJAVU-LICENSE), with Bitstream Vera/Arev notices and public-domain DejaVu changes. |
 | Application icon | Speech bubbles and globe, supplied by the project owner. `assets/icon.ico` contains 16–256 px sizes for Windows; `assets/icon.png` (256 px) is used for the AppImage. |
 

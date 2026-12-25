@@ -27,7 +27,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
  const append=file=>{const data=fs.readFileSync(file);let text;try{text=new TextDecoder('utf-8',{fatal:true}).decode(data);}catch{text=new TextDecoder('windows-1252').decode(data);}notices+='\n\n=== '+path.basename(file)+' ===\n'+text;};
  append(path.join(dir,'LICENSE'));
  const walk=folder=>{for(const name of fs.readdirSync(folder).sort()){const file=path.join(folder,name);if(fs.statSync(file).isDirectory())walk(file);else append(file);}};
- walk(path.join(dir,'licenses'));append('vendor/msedge-tts/LICENSE');
+ walk(path.join(dir,'licenses'));append('vendor/msedge-tts/LICENSE');append('vendor/tauri-plugin-single-instance/LICENSE_MIT');
  fs.writeFileSync(path.join(dir,'licenses.br'),compress(Buffer.from(notices)));
  console.log(`PDFium ${version} embedded payload prepared: ${raw.length} -> ${packed.length} bytes.`);
 })().catch(e=>{console.error(e);process.exitCode=1;});

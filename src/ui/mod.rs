@@ -30,11 +30,14 @@ mod kwin_pointer;
 mod language_popup;
 #[cfg(target_os = "linux")]
 mod linux_backend;
+#[cfg(target_os = "linux")]
+mod linux_tray;
 mod lookup_controls;
 mod quick_reader;
 mod speech_controls;
 #[cfg(all(target_os = "linux", debug_assertions))]
 mod test_fixture;
+#[cfg(target_os = "windows")]
 mod tray_click;
 #[cfg(target_os = "linux")]
 mod wayland_language;
@@ -977,40 +980,43 @@ fn save_window_size(window: &tauri::Window) {
 }
 
 fn update_tray(app: &tauri::AppHandle, mode: ProviderMode) {
+    let language = app
+        .state::<AppState>()
+        .config
+        .lock()
+        .map(|c| c.ui_language.clone())
+        .unwrap_or_else(|_| "de".into());
+    let label = match mode {
+        ProviderMode::Api => "DeepL API",
+        ProviderMode::Web => tray_words(&language)[3],
+        ProviderMode::Google => "Google Cloud Translation",
+        ProviderMode::Gemini => "Google Gemini",
+        ProviderMode::Azure => "Azure Translator",
+    };
+    let color = match mode {
+        ProviderMode::Api => [42, 137, 130, 255],
+        ProviderMode::Web => [204, 146, 65, 255],
+        ProviderMode::Google => [219, 68, 55, 255],
+        ProviderMode::Gemini => [150, 90, 220, 255],
+        ProviderMode::Azure => [0, 120, 212, 255],
+    };
+    let version = env!("CARGO_PKG_VERSION");
+    #[cfg(target_os = "linux")]
+    linux_tray::show(
+        app,
+        linux_tray::Look {
+            color,
+            // The desktop shows the app's name in bold above it.
+            description: format!("{version} · {label}"),
+            words: tray_words(&language),
+        },
+    );
+    #[cfg(target_os = "windows")]
     if let Some(tray) = app.tray_by_id("status") {
-        let language = app
-            .state::<AppState>()
-            .config
-            .lock()
-            .map(|c| c.ui_language.clone())
-            .unwrap_or_else(|_| "de".into());
         if let Ok(menu) = tray_menu(app, &language) {
             let _ = tray.set_menu(Some(menu));
         }
-        let label = match mode {
-            ProviderMode::Api => "DeepL API",
-            ProviderMode::Web => tray_words(&language)[3],
-            ProviderMode::Google => "Google Cloud Translation",
-            ProviderMode::Gemini => "Google Gemini",
-            ProviderMode::Azure => "Azure Translator",
-        };
-        let version = env!("CARGO_PKG_VERSION");
-        // The Linux tray (StatusNotifierItem) shows the title in bold above the tooltip.
-        #[cfg(target_os = "linux")]
-        let tooltip = {
-            let _ = tray.set_title(Some("Open Translate"));
-            format!("{version} · {label}")
-        };
-        #[cfg(not(target_os = "linux"))]
-        let tooltip = format!("Open Translate {version} · {label}");
-        let _ = tray.set_tooltip(Some(tooltip));
-        let color = match mode {
-            ProviderMode::Api => [42, 137, 130, 255],
-            ProviderMode::Web => [204, 146, 65, 255],
-            ProviderMode::Google => [219, 68, 55, 255],
-            ProviderMode::Gemini => [150, 90, 220, 255],
-            ProviderMode::Azure => [0, 120, 212, 255],
-        };
+        let _ = tray.set_tooltip(Some(format!("Open Translate {version} · {label}")));
         let _ = tray.set_icon(Some(tauri::image::Image::new_owned(
             tray_pixels(color),
             32,
@@ -1058,6 +1064,7 @@ fn tray_words(language: &str) -> [&'static str; 4] {
         ],
     }
 }
+#[cfg(target_os = "windows")]
 fn tray_menu(
     app: &tauri::AppHandle,
     language: &str,
@@ -1250,34 +1257,37 @@ pub fn run() -> Result<()> {
                 );
                 main.set_size(tauri::PhysicalSize::new(width, height))?;
             }
-            use tauri::tray::TrayIconBuilder;
-            let language = app
-                .state::<AppState>()
-                .config
-                .lock()
-                .map(|c| c.ui_language.clone())
-                .unwrap_or_else(|_| "de".into());
-            let menu = tray_menu(app.handle(), &language)?;
-            TrayIconBuilder::with_id("status")
-                .icon(tauri::image::Image::new_owned(
-                    tray_pixels([42, 137, 130, 255]),
-                    32,
-                    32,
-                ))
-                .menu(&menu)
-                .show_menu_on_left_click(false)
-                .on_tray_icon_event(|tray, event| {
-                    if tray_click::opens_main(&event) {
-                        show_main(tray.app_handle());
-                    }
-                })
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "open" => show_main(app),
-                    "quick" => quick_from_clipboard(app.clone()),
-                    "quit" => app.exit(0),
-                    _ => {}
-                })
-                .build(app)?;
+            #[cfg(target_os = "windows")]
+            {
+                use tauri::tray::TrayIconBuilder;
+                let language = app
+                    .state::<AppState>()
+                    .config
+                    .lock()
+                    .map(|c| c.ui_language.clone())
+                    .unwrap_or_else(|_| "de".into());
+                let menu = tray_menu(app.handle(), &language)?;
+                TrayIconBuilder::with_id("status")
+                    .icon(tauri::image::Image::new_owned(
+                        tray_pixels([42, 137, 130, 255]),
+                        32,
+                        32,
+                    ))
+                    .menu(&menu)
+                    .show_menu_on_left_click(false)
+                    .on_tray_icon_event(|tray, event| {
+                        if tray_click::opens_main(&event) {
+                            show_main(tray.app_handle());
+                        }
+                    })
+                    .on_menu_event(|app, event| match event.id.as_ref() {
+                        "open" => show_main(app),
+                        "quick" => quick_from_clipboard(app.clone()),
+                        "quit" => app.exit(0),
+                        _ => {}
+                    })
+                    .build(app)?;
+            }
             update_tray(app.handle(), mode);
             language_popup::setup(app.handle())?;
             #[cfg(target_os = "linux")]

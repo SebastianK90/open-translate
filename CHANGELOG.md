@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Linux: the tray icon and the check for a running copy use zbus 6. Its predecessor has parts without a maintainer. Nothing changes in use, and the app is about 0.8 MB smaller. The security check has no exceptions anymore.
+
 ## 0.1.65 — 2026-12-25
 
 - PDF: text in a font of a browser PDF (Firefox or Chrome) that stays as it is, such as a number or a name, no longer disappears from a translated page.

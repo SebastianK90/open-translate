@@ -7,20 +7,21 @@ all target platforms. The scanner has no third-party npm dependencies.
 Network errors, incomplete results, new advisories, and expired exceptions
 fail the job. This checks published advisories; it is not a source-code audit.
 
-The three entries in `security-maintenance-exceptions.json` acknowledge
-unmaintained dependencies: zvariant, zbus_names and zvariant_derive, which were
-merged into zbus 6. Only the Linux build uses them, through zbus 5 in the tray
-icon (ksni) and in tauri-plugin-single-instance. They were reviewed on 2026-12-25
-and can go when both use zbus 6. Each entry binds one advisory, crate, and exact
-version and expires on 2027-06-01. These entries cannot suppress a vulnerability or
-unsoundness advisory. Update or migrate the dependency and remove its entry, or
-review and document an extension before expiry. The reason for each pending
-migration is recorded with the entry.
+`security-maintenance-exceptions.json` can acknowledge unmaintained dependencies
+and is empty since 2026-12-25. An entry binds one advisory, crate, and exact version,
+gives the reason, and expires; it cannot suppress a vulnerability or unsoundness
+advisory. Update or migrate the dependency and remove its entry, or review and
+document an extension before expiry.
 
-The entries for ttf-parser and chrono were removed on 2026-12-25 together with the
-crates: `src/document/pdf/truetype.rs` reads the character widths of the replacement
-fonts, and the vendored speech client formats its timestamps with `time`, which the
-cookie handling needs anyway.
+What replaced the last entries:
+
+- ttf-parser: `src/document/pdf/truetype.rs` reads the character widths of the
+  replacement fonts.
+- chrono: the vendored speech client formats its timestamps with `time`, which the
+  cookie handling needs anyway.
+- zvariant, zbus_names and zvariant_derive, which were merged into zbus 6: the Linux
+  tray icon (`src/ui/linux_tray.rs`) uses ksni 0.4 directly instead of through Tauri,
+  and `vendor/tauri-plugin-single-instance` is the upstream plugin with zbus 6.
 
 `node scripts/security-supply-chain.cjs` rejects floating Action references,
 floating Node/Rust versions, and unpinned or unlocked `cargo install` commands

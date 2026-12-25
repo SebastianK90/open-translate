@@ -32,9 +32,9 @@ serde_json = "1"
 quick-xml = "0.42"
 zip = { version = "9.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 pdfium-render = { version = "0.9.4", default-features = false, features = ["pdfium_7881", "thread_safe"] }
-tauri = { version = "2", features = ["tray-icon", "linux-ksni"] }
+tauri = "2"
 tauri-runtime = "2"
-tauri-plugin-single-instance = { version = "2", default-features = false }
+tauri-plugin-single-instance = { path = "vendor/tauri-plugin-single-instance", default-features = false }
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
@@ -42,11 +42,13 @@ toml = "1.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
 windows-native-keyring-store = "1"
 windows = { version = "0.101.0", features = ["Foundation", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage_Streams", "Win32_System_WinRT"] }
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_LibraryLoader", "Win32_System_DataExchange", "Win32_UI_Shell", "Win32_UI_Controls_Dialogs", "Win32_Storage_FileSystem", "Win32_System_SystemServices", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.4", features = ["blocking"] }
 dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
 libc = "0.2"
 gtk = "0.19"
