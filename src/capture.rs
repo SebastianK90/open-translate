@@ -210,6 +210,9 @@ fn read_image_text(bytes: &[u8], language: &str) -> Result<String> {
         command.arg("--tessdata-dir").arg(data);
     }
     command.args(["stdin", "stdout", "-l", lang]);
+    // Several threads wait for each other more than they work: a full screen of text took
+    // 44 seconds with two of them and 8 with one.
+    command.env("OMP_THREAD_LIMIT", "1");
     let out = ocr_process::run(
         command,
         bytes,

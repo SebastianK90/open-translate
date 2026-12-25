@@ -32,7 +32,6 @@ serde_json = "1"
 quick-xml = "0.42"
 zip = { version = "9.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 pdfium-render = { version = "0.9.4", default-features = false, features = ["pdfium_7881", "thread_safe"] }
-ttf-parser = "0.25"
 tauri = { version = "2", features = ["tray-icon", "linux-ksni"] }
 tauri-runtime = "2"
 tauri-plugin-single-instance = { version = "2", default-features = false }

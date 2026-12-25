@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- PDF: text in a font of a browser PDF (Firefox or Chrome) that stays as it is, such as a number or a name, no longer disappears from a translated page.
+- PDF: gradients, patterns, print colors (CMYK), small inline images, soft shadows and text used as a cutout keep their look on a translated page. They turned black or disappeared, because the PDF library cannot write them. What it would lose is now kept as a picture.
+- PDF: a page without translated text is not written again and stays exactly as it was.
+- PDF: the items of a list stay separate, also with drawn bullets, the bullets of Word, and numbers.
+- Documents: a paragraph may have up to 15,000 characters. A single one with more than 5,000 stopped the whole document.
+- Linux: text recognition no longer runs into the time limit on computers with many processor cores.
+- Favorites are never deleted from a full history. The oldest other entries go first, and a new one is not kept when only favorites remain.
+- After exchanging a word, the result keeps its language, for the label, for reading aloud and for looking up further words.
+- Starting another version while the app is running says so, instead of only showing the running one.
+- Two libraries without a maintainer (chrono, ttf-parser) are gone.
+
 ## 0.1.64 — 2026-12-25
 
 - PDF: a bold or italic name that stays as it is, such as "Teutschland", keeps its style. When its own translation ("Alemania") also stood in the paragraph, that word became bold instead. Of several places the one closest to the original position is used, for links as well.

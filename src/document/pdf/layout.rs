@@ -161,7 +161,7 @@ fn build_spans<'a>(
     let mut result: Vec<Span> = Vec::new();
     let mut whitespace = String::new();
     for (n, character) in chars.enumerate() {
-        ensure!(n < 10_000, "A PDF text object exceeds 5,000 characters.");
+        ensure!(n < 30_000, "A PDF text object exceeds 15,000 characters.");
         let character = character?;
         if character.is_generated()? {
             continue;

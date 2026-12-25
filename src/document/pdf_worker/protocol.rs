@@ -18,7 +18,7 @@ pub(super) fn read(reader: &mut impl Read, allowed: &[u8]) -> Result<Frame> {
     let len = u32::from_le_bytes(header[1..].try_into()?) as usize;
     let limit = match kind {
         INPUT => 32 * 1024 * 1024,
-        REQUEST | RESPONSE => 20_000,
+        REQUEST | RESPONSE => crate::document::MAX_TRANSLATION_BYTES,
         OUTPUT => 128 * 1024 * 1024,
         FAILURE => 2048,
         _ => 0,

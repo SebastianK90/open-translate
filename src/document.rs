@@ -10,7 +10,9 @@ const MAX_EXPANDED: u64 = 128 * 1024 * 1024;
 const MAX_XML_NODES: usize = 250_000;
 const MAX_XML_DEPTH: usize = 256;
 const MAX_STYLE_BYTES: usize = 64 * 1024;
-const MAX_TRANSLATION_BYTES: usize = 20_000;
+/// The longest text any service takes in one request, and room for its translation.
+pub const MAX_SECTION_CHARS: usize = crate::core::WEB_MAX_CHARS;
+pub const MAX_TRANSLATION_BYTES: usize = 4 * MAX_SECTION_CHARS;
 
 // Cumulative allocation/work allowance; charge before allocating, including ZIP output.
 #[derive(Clone)]
@@ -463,8 +465,8 @@ fn flush(
     let trimmed = original.trim();
     if trimmed.chars().any(char::is_alphabetic) {
         ensure!(
-            trimmed.chars().count() <= 5000,
-            "A text section exceeds 5,000 characters."
+            trimmed.chars().count() <= MAX_SECTION_CHARS,
+            "A text section exceeds 15,000 characters."
         );
         check()?;
         let translated = translator(trimmed)?;
@@ -754,6 +756,18 @@ mod tests {
             ))
             .is_err()
         );
+    }
+    #[test]
+    fn a_very_long_paragraph_is_translated() -> Result<()> {
+        let text = "A sentence. ".repeat(1_000);
+        let source = format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>");
+        let mut calls = 0;
+        xml(source.as_bytes(), &mut |text| {
+            calls += 1;
+            Ok(text.replace("A sentence", "Ein Satz"))
+        })?;
+        assert_eq!(calls, 1);
+        Ok(())
     }
     #[test]
     fn nested_textboxes_and_table_cells_stay_separate() -> Result<()> {

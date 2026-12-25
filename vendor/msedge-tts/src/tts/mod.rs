@@ -192,12 +192,19 @@ impl Payload {
     }
 }
 
+/// The current time as in RFC 2822.
+fn timestamp() -> String {
+    time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc2822)
+        .expect("the current year has four digits")
+}
+
 fn build_config_message(config: &SpeechConfig) -> tungstenite::Message {
     static SPEECH_CONFIG_HEAD: &str = r#"{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"true"},"outputFormat":""#;
     static SPEECH_CONFIG_TAIL: &str = r#""}}}}"#;
     let speech_config_message = format!(
         "X-Timestamp:{}\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n{}{}{}",
-        chrono::Local::now().to_rfc2822(),
+        timestamp(),
         SPEECH_CONFIG_HEAD,
         config.audio_format,
         SPEECH_CONFIG_TAIL
@@ -213,7 +220,7 @@ fn build_ssml_message(text: &str, config: &SpeechConfig) -> tungstenite::Message
     let ssml_message = format!(
         "X-RequestId:{}\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:{}\r\nPath:ssml\r\n\r\n{}",
         uuid::Uuid::new_v4().simple(),
-        chrono::Local::now().to_rfc2822(),
+        timestamp(),
         ssml,
     );
     tungstenite::Message::Text(ssml_message.into())

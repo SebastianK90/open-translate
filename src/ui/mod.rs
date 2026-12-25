@@ -206,7 +206,7 @@ async fn process_text(
         if !history::push(&mut next, request, result.clone(), mode) {
             let _ = app.emit(
                 "notice",
-                "Translation succeeded, but the result is too large for history.",
+                "Translation succeeded, but it does not fit into the history.",
             );
             return Ok(result);
         }
@@ -1146,7 +1146,17 @@ pub fn run() -> Result<()> {
     tauri::Builder::default()
         // Two running copies would overwrite each other's history and settings.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            show_main(app)
+            show_main(app);
+            // The program just started may be a newer one, so say which one this is.
+            let _ = app.emit_to(
+                "main",
+                "notice",
+                concat!(
+                    "Open Translate ",
+                    env!("CARGO_PKG_VERSION"),
+                    " is already running. To start another version, quit this one in the tray menu."
+                ),
+            );
         }))
         .manage(state)
         .manage(documents::Jobs::default())

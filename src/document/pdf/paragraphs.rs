@@ -75,7 +75,12 @@ fn walled(walls: &[(f32, f32, f32)], end: &Piece, p: &Piece) -> bool {
 }
 
 /// `walls` are thin vertical lines as (x, bottom, top): text never joins across one.
-pub(super) fn paragraphs(pieces: &[Piece], walls: &[(f32, f32, f32)]) -> Vec<Paragraph> {
+/// `marks` are small graphics as [left, bottom, right, top], such as drawn list bullets.
+pub(super) fn paragraphs(
+    pieces: &[Piece],
+    walls: &[(f32, f32, f32)],
+    marks: &[[f32; 4]],
+) -> Vec<Paragraph> {
     // Same baseline and a small gap: one line. Columns, table cells and side boxes stay
     // apart; the limit matches the one that splits text objects into spans.
     let lines: Vec<Vec<usize>> = chain(
@@ -90,18 +95,15 @@ pub(super) fn paragraphs(pieces: &[Piece], walls: &[(f32, f32, f32)]) -> Vec<Par
     );
     // A list bullet in front of its text stays as it is: bullet and item text each
     // start a paragraph of their own.
-    let mut items = std::collections::HashSet::new();
     let mut lines: Vec<Vec<usize>> = join_justified(pieces, lines, walls)
         .into_iter()
         .flat_map(|mut line| {
             let bullet =
                 (line.len() > 1 && is_bullet(&pieces[line[0]].text)).then(|| vec![line.remove(0)]);
-            if let Some(bullet) = &bullet {
-                items.extend([bullet[0], line[0]]);
-            }
             bullet.into_iter().chain(std::iter::once(line))
         })
         .collect();
+    let items = item_starts(pieces, &lines, marks);
     let metrics = |line: &[usize]| {
         let first = &pieces[line[0]];
         let right = line
@@ -151,10 +153,108 @@ pub(super) fn paragraphs(pieces: &[Piece], walls: &[(f32, f32, f32)]) -> Vec<Par
         .collect()
 }
 
-/// A list bullet: one mark such as "▪" or "–" on its own, before the item text.
+/// A list bullet: one mark such as "▪" or "–" on its own, before the item text. Word uses
+/// symbol fonts, whose characters have codes from U+F000.
 fn is_bullet(text: &str) -> bool {
     let mark = text.trim();
-    mark.chars().count() == 1 && "•▪▫◦‣●○■□·–—-*►▸➢✓✔→".contains(mark)
+    mark.chars().count() == 1
+        && ("•▪▫◦‣●○■□·–—-*►▸➢✓✔→".contains(mark)
+            || mark.starts_with(|c| ('\u{f000}'..='\u{f0ff}').contains(&c)))
+}
+
+/// The number or bullet a line of text begins with, as its style and position in the list:
+/// "2) Text" is the second of the style "1)". Bullets all have the position 0.
+fn label(text: &str) -> Option<(String, u32)> {
+    let (word, _) = text.trim_start().split_once(char::is_whitespace)?;
+    if is_bullet(word) {
+        return Some((word.into(), 0));
+    }
+    let inner = word.strip_suffix(['.', ')'])?;
+    let number = inner.strip_prefix('(').unwrap_or(inner);
+    let mut letters = number.chars();
+    let (style, position) = match (letters.next()?, letters.next()) {
+        (c @ 'a'..='z', None) => ('a', c as u32 - 'a' as u32 + 1),
+        (c @ 'A'..='Z', None) => ('A', c as u32 - 'A' as u32 + 1),
+        _ if number.len() <= 3 => ('1', number.parse().ok()?),
+        _ => return None,
+    };
+    Some((word.replace(number, &style.to_string()), position))
+}
+
+/// The first pieces of all lines that begin a list item or a table row: a bullet, a number
+/// or another short text stands apart to the left, or the line begins with a label and
+/// another line does so with the one before or after. A date at a line start ("12. Mai")
+/// has no such neighbor.
+fn item_starts(
+    pieces: &[Piece],
+    lines: &[Vec<usize>],
+    marks: &[[f32; 4]],
+) -> std::collections::HashSet<usize> {
+    let texts: Vec<String> = lines.iter().map(|line| line_text(pieces, line)).collect();
+    let labels: Vec<_> = texts.iter().map(|text| label(text)).collect();
+    let level = |a: f32, b: f32, size: f32| (a - b).abs() <= 0.4 * size;
+    // A text or graphic that ends here is right in front of this piece.
+    let before = |right: f32, p: &Piece| (-0.1..=3.).contains(&((p.x - right) / p.size));
+    // Short texts in front of another line, and the lines they stand before.
+    let mut items = std::collections::HashSet::new();
+    let short = lines.iter().zip(&texts);
+    for (line, _) in short.filter(|(_, text)| text.trim().chars().count() <= 6) {
+        let last = &pieces[*line.last().unwrap()];
+        for other in lines {
+            let first = &pieces[other[0]];
+            if before(last.right, first) && level(last.y, first.y, first.size) {
+                items.extend([line[0], other[0]]);
+            }
+        }
+    }
+    let mut places: std::collections::HashMap<_, Vec<f32>> = std::collections::HashMap::new();
+    for (line, label) in lines.iter().zip(&labels) {
+        if let Some(label) = label {
+            let x = pieces[line[0]].x;
+            places.entry(label.clone()).or_default().push(x);
+        }
+    }
+    let begins = |line: &[usize], label: &Option<(String, u32)>| {
+        let first = &pieces[line[0]];
+        let labeled = label.as_ref().is_some_and(|(style, position)| {
+            let near = |position: u32| {
+                places
+                    .get(&(style.clone(), position))
+                    .into_iter()
+                    .flatten()
+                    .filter(|&&x| (x - first.x).abs() <= 1.5 * first.size)
+                    .count()
+            };
+            match position {
+                0 => near(0) > 1,
+                _ => near(position + 1) + near(position - 1) > 0,
+            }
+        });
+        labeled
+            || is_bullet(&first.text)
+            || marks.iter().any(|&[left, bottom, right, top]| {
+                let (width, height) = (right - left, top - bottom);
+                let middle = (bottom + top) / 2. - first.y;
+                before(right, first)
+                    && width.min(height) >= 0.12 * first.size
+                    && width.max(height) <= 0.8 * first.size
+                    && width.max(height) <= 2. * width.min(height)
+                    && (-0.1..=0.8).contains(&(middle / first.size))
+                    // An icon after a text belongs to that text.
+                    && !pieces.iter().any(|p| {
+                        level(p.y, first.y, first.size)
+                            && (-0.5..=1.).contains(&((left - p.right) / first.size))
+                    })
+            })
+    };
+    items.extend(
+        lines
+            .iter()
+            .zip(&labels)
+            .filter(|(line, label)| begins(line, label))
+            .map(|(line, _)| line[0]),
+    );
+    items
 }
 
 /// Justified text and removed footnote marks leave gaps beyond the line limit. Segments
@@ -617,7 +717,7 @@ mod tests {
         let b = piece("Oppositionsparteien in", link.right + 2.5, 700., 10.);
         let c = piece("Aserbaidschan.", 50., 686., 10.);
         let pieces = vec![c, b, a, link];
-        let found = paragraphs(&pieces, &[]);
+        let found = paragraphs(&pieces, &[], &[]);
         assert_eq!(found.len(), 1);
         assert_eq!(
             text(&pieces, &found[0]),
@@ -638,7 +738,7 @@ mod tests {
         }
         // A wrapped item continues on the next line, at the item's left edge.
         pieces.push(piece("und noch mehr", pieces[0].x, 700. - 22., 6.8));
-        let mut found: Vec<String> = paragraphs(&pieces, &[])
+        let mut found: Vec<String> = paragraphs(&pieces, &[], &[])
             .iter()
             .map(|p| text(&pieces, p))
             .collect();
@@ -654,6 +754,52 @@ mod tests {
         );
     }
     #[test]
+    fn items_of_numbered_and_drawn_lists_stay_apart() {
+        let read = |pieces: &[Piece], marks: &[[f32; 4]]| -> Vec<String> {
+            paragraphs(pieces, &[], marks)
+                .iter()
+                .map(|p| text(pieces, p))
+                .collect()
+        };
+        let texts = ["Zuerst die Lampen abbauen", "Dann die Schränke zerlegen"];
+        let lines = |x: f32, prefix: [&str; 2]| -> Vec<Piece> {
+            (0..2)
+                .map(|i| {
+                    let line = format!("{}{}", prefix[i], texts[i]);
+                    piece(&line, x, 700. - 14. * i as f32, 10.)
+                })
+                .collect()
+        };
+        for prefix in [
+            ["1. ", "2. "],
+            ["a) ", "b) "],
+            ["(9) ", "(10) "],
+            ["– ", "– "],
+        ] {
+            assert_eq!(read(&lines(50., prefix), &[]).len(), 2, "{prefix:?}");
+        }
+        // Without a list the same lines are one sentence, also with a date in front.
+        assert_eq!(read(&lines(50., ["", ""]), &[]).len(), 1);
+        assert_eq!(read(&lines(50., ["", "12. "]), &[]).len(), 1);
+        assert_eq!(read(&lines(50., ["", "– "]), &[]).len(), 1);
+        // Drawn bullets, but not an icon after a text in the column beside it.
+        let marks = [[38., 702., 42., 706.], [38., 688., 42., 692.]];
+        assert_eq!(read(&lines(50., ["", ""]), &marks).len(), 2);
+        let mut beside = lines(50., ["", ""]);
+        beside.extend([piece("Text davor", -13., 686., 10.)]);
+        assert_eq!(read(&beside, &marks[1..]).len(), 2);
+        // Numbers and the symbol bullets of Word, set apart from the text.
+        for label in ["1.", "\u{f0b7}", "o"] {
+            let mut pieces = lines(50., ["", ""]);
+            pieces.extend([piece(label, 30., 700., 10.), piece(label, 30., 686., 10.)]);
+            let found = read(&pieces, &[]);
+            assert!(
+                texts.iter().all(|t| found.contains(&t.to_string())),
+                "{found:?}"
+            );
+        }
+    }
+    #[test]
     fn glyph_fallbacks_inside_a_word_join_without_spaces() {
         // Chrome sets "ə" in a fallback font: "Ə" "bülf" "ə" "z" are separate pieces.
         let mut x = 50.;
@@ -663,7 +809,7 @@ mod tests {
             x = p.right;
             pieces.push(p);
         }
-        let found = paragraphs(&pieces, &[]);
+        let found = paragraphs(&pieces, &[], &[]);
         assert_eq!(text(&pieces, &found[0]), "Əbülfəz");
     }
     #[test]
@@ -681,7 +827,7 @@ mod tests {
             piece("Geschichte", 50., 400., 16.),
             piece("Die Front wurde 1989 gegründet und", 50., 380., 10.),
         ];
-        let found: Vec<String> = paragraphs(&pieces, &[])
+        let found: Vec<String> = paragraphs(&pieces, &[], &[])
             .iter()
             .map(|p| text(&pieces, p))
             .collect();
@@ -727,7 +873,7 @@ mod tests {
         let quantity = piece("Quantity", 50., 500., 10.);
         let vat = piece("VAT", quantity.right + 13., 500., 10.);
         pieces.extend([quantity, vat]);
-        let found: Vec<String> = paragraphs(&pieces, &[])
+        let found: Vec<String> = paragraphs(&pieces, &[], &[])
             .iter()
             .map(|p| text(&pieces, p))
             .collect();
@@ -748,7 +894,7 @@ mod tests {
             piece("partei.", 50., 686., 10.),
         ];
         assert_eq!(
-            text(&pieces, &paragraphs(&pieces, &[])[0]),
+            text(&pieces, &paragraphs(&pieces, &[], &[])[0]),
             "Die Volksfront ist eine Oppositionspartei."
         );
     }
@@ -759,7 +905,7 @@ mod tests {
             piece("und noch eine Zeile neben dem Bild", 50., 686., 10.),
             piece("Kurz", 50., 672., 10.),
         ];
-        let paragraph = &paragraphs(&pieces, &[])[0];
+        let paragraph = &paragraphs(&pieces, &[], &[])[0];
         let rooms = rooms(&pieces, paragraph);
         assert_eq!(rooms[0], pieces[0].right - 50.);
         assert_eq!(rooms[1], pieces[1].right - 50.);
@@ -779,11 +925,11 @@ mod tests {
             piece("Bevölkerungsentwicklung", 378.7, 466.8),
             piece("▼ −0,13 % (2025) pro Jahr gerechnet", 475.9, 560.),
         ];
-        assert_eq!(paragraphs(&pieces, &[]).len(), 1);
-        assert_eq!(paragraphs(&pieces, &[(471.2, 36., 560.)]).len(), 2);
+        assert_eq!(paragraphs(&pieces, &[], &[]).len(), 1);
+        assert_eq!(paragraphs(&pieces, &[(471.2, 36., 560.)], &[]).len(), 2);
         // A rule elsewhere on the page does not matter.
         assert_eq!(
-            paragraphs(&pieces, &[(471.2, 300., 560.), (300., 36., 560.)]).len(),
+            paragraphs(&pieces, &[(471.2, 300., 560.), (300., 36., 560.)], &[]).len(),
             1
         );
     }

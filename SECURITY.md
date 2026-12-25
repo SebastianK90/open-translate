@@ -68,7 +68,7 @@ Wine is not accepted as proof of this functionality.
 Imported PDFs are parsed and rewritten by the same executable in a dedicated
 child mode, before GUI initialization. Only bounded frames pass over private
 stdin/stdout pipes: PDF input up to 32 MiB, output up to 128 MiB, individual
-text messages up to 20,000 bytes/5,000 characters. The parent retains providers,
+text messages up to 60,000 bytes/15,000 characters. The parent retains providers,
 API-key lookup and the 300,000-character/10,000-request budgets. Worker
 environment inheritance is explicitly allowlisted and its engine cache is
 private to the job. No untrusted PDF is parsed by the main document UI path.

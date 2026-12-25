@@ -239,7 +239,10 @@ fn remember(
     text: &str,
     result: String,
 ) -> anyhow::Result<()> {
-    anyhow::ensure!(result.len() <= 20_000, "Translation is too large.");
+    anyhow::ensure!(
+        result.len() <= crate::document::MAX_TRANSLATION_BYTES,
+        "Translation is too large."
+    );
     *cache_bytes = cache_bytes
         .checked_add(text.len() + result.len())
         .ok_or_else(|| anyhow::anyhow!("Translation memory is too large."))?;

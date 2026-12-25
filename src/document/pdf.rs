@@ -1,8 +1,10 @@
 use anyhow::{Context, Result, ensure};
 use pdfium_render::prelude::*;
 use std::path::PathBuf;
+mod keep;
 mod layout;
 mod paragraphs;
+mod widths;
 pub fn library() -> Result<&'static Pdfium> {
     crate::embedded_pdfium::library()
 }
@@ -113,7 +115,7 @@ fn name_type3_fonts(bytes: &mut [u8]) {
                 (true, true) => b"/BaseFont /BoldItalic",
                 (true, false) => b"/BaseFont /Bold",
                 (false, true) => b"/BaseFont /Italic",
-                _ => b"",
+                _ => b"/BaseFont /Regular",
             };
             let number = object.trim_ascii_start().split(|b| *b == b' ').next();
             styles.insert(number.unwrap_or_default().to_vec(), style);
@@ -126,7 +128,7 @@ fn name_type3_fonts(bytes: &mut [u8]) {
         start += length + b"endobj".len();
     }
     for (at, descriptor) in fonts {
-        if let Some(style) = styles.get(&descriptor).filter(|style| !style.is_empty()) {
+        if let Some(style) = styles.get(&descriptor) {
             bytes[at..at + UNUSED.len()].fill(b' ');
             bytes[at..at + style.len()].copy_from_slice(style);
         }
@@ -176,14 +178,15 @@ pub fn translate_cancellable(
     let mut fonts = std::collections::HashMap::new();
     for path in paths {
         check()?;
-        let data = std::fs::read(&path)?;
+        let widths = widths::widths(&std::fs::read(&path)?).context("Invalid PDF font.")?;
         let token = document.fonts_mut().load_true_type_from_file(&path, true)?;
-        fonts.insert(path, (token, data));
+        fonts.insert(path, (token, widths));
     }
     let mut count = 0;
     let mut layout_work = 0usize;
     let mut layout_spans = 0usize;
-    for mut page in document.pages().iter() {
+    let mut keep_work = keep::Work::default();
+    for (page_index, mut page) in (0..).zip(document.pages().iter()) {
         check()?;
         // Write the page content once, not after each of possibly thousands of object edits.
         page.set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
@@ -218,7 +221,9 @@ pub fn translate_cancellable(
         struct Style {
             index: usize,
             members: Vec<usize>,
-            merged: bool,
+            // Set again in the replacement font: the parts of several objects.
+            local: bool,
+            type3: bool,
             matrix: PdfMatrix,
             size: PdfPoints,
             original_font: PdfFontToken,
@@ -244,8 +249,10 @@ pub fn translate_cancellable(
             let original = page.objects().get(index)?;
             let text = original.as_text_object().unwrap();
             ensure!(
-                spans.iter().all(|span| span.text.chars().count() <= 5000),
-                "A PDF text object exceeds 5,000 characters."
+                spans
+                    .iter()
+                    .all(|span| span.text.chars().count() <= super::MAX_SECTION_CHARS),
+                "A PDF text object exceeds 15,000 characters."
             );
             let matrix = text.matrix()?;
             let size = text.unscaled_font_size();
@@ -300,7 +307,8 @@ pub fn translate_cancellable(
             }
             styles.push(Style {
                 index,
-                merged: members.len() > 1,
+                local: members.len() > 1,
+                type3: ["Regular", "Bold", "Italic", "BoldItalic"].contains(&font.name().as_str()),
                 members,
                 matrix,
                 size,
@@ -337,7 +345,17 @@ pub fn translate_cancellable(
                 )
             })
             .collect();
-        let mut groups: Vec<Vec<Vec<usize>>> = paragraphs::paragraphs(&pieces, &walls)
+        // Small graphics can be drawn list bullets.
+        let marks: Vec<[f32; 4]> = page
+            .objects()
+            .iter()
+            .filter(|object| object.as_text_object().is_none())
+            .filter_map(|object| object.bounds().ok())
+            .map(|b| b.to_rect())
+            .filter(|r| r.width().value.max(r.height().value) <= 20.)
+            .map(|r| [r.left(), r.bottom(), r.right(), r.top()].map(|side| side.value))
+            .collect();
+        let mut groups: Vec<Vec<Vec<usize>>> = paragraphs::paragraphs(&pieces, &walls, &marks)
             .into_iter()
             .map(|p| {
                 p.into_iter()
@@ -641,10 +659,27 @@ pub fn translate_cancellable(
             }
             anchored[*units.iter().min_by_key(|&&u| styles[u].index).unwrap()].push(g);
         }
+        // An unchanged page is not written at all.
+        if replaced.iter().all(Option::is_none) {
+            continue;
+        }
+        let original = keep::Original::new(&document, page_index)?;
+        // Text in a Type 3 font cannot be written again. Browsers use such fonts for normal
+        // text, which is set in the replacement font if that has all of its characters.
+        for (u, style) in styles.iter_mut().enumerate().filter(|(_, s)| s.type3) {
+            let widths = &fonts[&style.local_font].1;
+            let known = places
+                .iter()
+                .filter(|p| p.unit == u)
+                .flat_map(|p| p.span.text.chars())
+                .all(|c| c.is_whitespace() || widths.contains_key(&c));
+            changed_units[u] |= known;
+            style.local |= known;
+        }
         #[allow(clippy::too_many_arguments)]
         fn make<'a>(
             document: &PdfDocument<'a>,
-            fonts: &std::collections::HashMap<PathBuf, (PdfFontToken, Vec<u8>)>,
+            fonts: &std::collections::HashMap<PathBuf, (PdfFontToken, widths::Widths)>,
             style: &Style,
             text: &str,
             local: bool,
@@ -652,13 +687,11 @@ pub fn translate_cancellable(
             room: f32,
             scale: Option<f32>,
         ) -> Result<PdfPageTextObject<'a>> {
-            let (token, data) = &fonts[&style.local_font];
+            let (token, widths) = &fonts[&style.local_font];
             if local {
-                let face = ttf_parser::Face::parse(data, 0)
-                    .map_err(|_| anyhow::anyhow!("Invalid PDF font."))?;
                 ensure!(
                     text.chars()
-                        .all(|c| c.is_whitespace() || face.glyph_index(c).is_some()),
+                        .all(|c| c.is_whitespace() || widths.contains_key(&c)),
                     "The local PDF font does not contain all characters of the target language."
                 );
             }
@@ -707,9 +740,9 @@ pub fn translate_cancellable(
                     &fonts,
                     style,
                     &place.span.text,
-                    style.merged,
+                    style.local,
                     (place.piece.x, place.piece.y),
-                    place.span.available,
+                    place.span.width,
                     None,
                 )?);
             }
@@ -718,20 +751,10 @@ pub fn translate_cancellable(
                 let main = &styles[main_unit(group)];
                 let translated = replaced[g].as_deref().unwrap();
                 // The styled parts found in the translation, in a font that has their glyphs.
-                let mut faces = std::collections::HashMap::new();
-                for path in std::iter::once(&main.local_font)
-                    .chain(styled[g].iter().map(|(u, ..)| &styles[*u].local_font))
-                {
-                    if !faces.contains_key(path) {
-                        let face = ttf_parser::Face::parse(&fonts[path].1, 0)
-                            .map_err(|_| anyhow::anyhow!("Invalid PDF font."))?;
-                        faces.insert(path.clone(), face);
-                    }
-                }
                 let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
                 let mut range_units = Vec::new();
                 for (unit, candidates, spot) in &styled[g] {
-                    let face = &faces[&styles[*unit].local_font];
+                    let widths = &fonts[&styles[*unit].local_font].1;
                     // A symbol or number is only safe to style when it occurs once.
                     let certain = candidates
                         .iter()
@@ -742,7 +765,7 @@ pub fn translate_cancellable(
                             paragraphs::find(translated, candidates, &ranges, *spot)
                         && translated[range.clone()]
                             .chars()
-                            .all(|c| c.is_whitespace() || face.glyph_index(c).is_some())
+                            .all(|c| c.is_whitespace() || widths.contains_key(&c))
                     {
                         ranges.push(range);
                         range_units.push(*unit);
@@ -754,12 +777,11 @@ pub fn translate_cancellable(
                 // Set the paragraph like a text editor: measured words, lines filled left
                 // to right, one scale for all lines so they look alike.
                 let measure = |style: &Style, text: &str| -> f32 {
-                    let face = &faces[&style.local_font];
-                    let em = style.size.value * style.matrix.a() / f32::from(face.units_per_em());
+                    let widths = &fonts[&style.local_font].1;
+                    let em = style.size.value * style.matrix.a();
                     text.chars()
-                        .filter_map(|c| face.glyph_index(c))
-                        .filter_map(|glyph| face.glyph_hor_advance(glyph))
-                        .map(|advance| f32::from(advance) * em)
+                        .filter_map(|c| widths.get(&c))
+                        .map(|width| width * em)
                         .sum()
                 };
                 // A link is the same occurrence of its words as in the original: the same
@@ -969,7 +991,7 @@ pub fn translate_cancellable(
                 ))?;
             }
         }
-        page.regenerate_content()?;
+        original.write(&document, page_index, &mut page, &mut keep_work, check)?;
     }
     ensure!(
         count > 0,
@@ -1526,6 +1548,7 @@ mod tests {
             content += &format!("BT /F{font} 12 Tf {x} 700 Td ({text}) Tj ET\n");
             x += 6 * (text.len() + 1);
         }
+        content += "BT /F10 12 Tf 50 600 Td (47 11) Tj ET\n";
         input += &stream(4, &content);
         input += &stream(5, "500 0 0 0 450 700 d1 0 0 450 700 re f");
         input += &stream(
@@ -1573,6 +1596,150 @@ mod tests {
                     .any(|(t, s)| t.starts_with(text) && *s == style),
                 "{text}: {styled:?}"
             );
+        }
+        // PDFium cannot write Type 3 text, so what is not translated must be set again too.
+        assert!(styled.iter().any(|(t, _)| t == "47 11"), "{styled:?}");
+        Ok(())
+    }
+    #[test]
+    #[ignore = "Requires embedded PDFium and replacement fonts"]
+    fn everything_pdfium_cannot_write_stays_visible() -> Result<()> {
+        let stream = |number: usize, entries: &str, data: &str| {
+            let length = data.len();
+            format!(
+                "{number} 0 obj\n<<{entries} /Length {length}>> stream\n{data}\nendstream\nendobj\n"
+            )
+        };
+        let shading = |color: &str, from: &str, to: &str| {
+            format!(
+                "<</ShadingType 2 /ColorSpace /{color} /Coords [50 0 250 0] /Extend [true true]\
+                 /Function <</FunctionType 2 /Domain [0 1] /C0 [{from}] /C1 [{to}] /N 1>>>>"
+            )
+        };
+        let tiles = "0 0 10 10 re f 10 10 10 10 re f";
+        let document = |content: &str, page: &str| -> Vec<u8> {
+            let mut pdf = String::from(
+                "%PDF-1.7\n1 0 obj\n<</Type /Catalog /Pages 2 0 R>>\nendobj\n\
+                 2 0 obj\n<</Type /Pages /Kids [3 0 R] /Count 1>>\nendobj\n",
+            );
+            pdf += &format!(
+                "3 0 obj\n<</Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] {page} /Contents 4 0 R\
+                 /Resources <</Font <</F1 5 0 R /T3 6 0 R>> /Shading <</S 8 0 R>>\
+                 /Pattern <</P 9 0 R /T 10 0 R /U 11 0 R>> /ExtGState <</M 12 0 R /H 13 0 R>>\
+                 /ColorSpace <</CU [/Pattern /DeviceRGB] /Spot [/Separation /Spot /DeviceCMYK\
+                 <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 1 0] /N 1>>]>>>>>>\nendobj\n\
+                 5 0 obj\n<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>\nendobj\n\
+                 6 0 obj\n<</Type /Font /Subtype /Type3 /FontBBox [0 0 750 750]\
+                 /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs <</sq 7 0 R>> /FirstChar 97 /LastChar 97\
+                 /Encoding <</Type /Encoding /Differences [97 /sq]>> /Widths [1000]>>\nendobj\n\
+                 8 0 obj\n{}\nendobj\n9 0 obj\n<</PatternType 2 /Shading 8 0 R>>\nendobj\n\
+                 12 0 obj\n<</SMask <</S /Luminosity /G 14 0 R>>>>\nendobj\n\
+                 13 0 obj\n<</ca 0.5>>\nendobj\n",
+                shading("DeviceRGB", "1 0 0", "0 0 1"),
+            );
+            pdf += &stream(
+                4,
+                "",
+                &format!("{content}\nBT /F1 12 Tf 0 g 50 250 Td (Farbe) Tj ET"),
+            );
+            pdf += &stream(7, "", "1000 0 0 0 750 750 d1 0 0 750 750 re f");
+            let tile = "/PatternType 1 /TilingType 1 /BBox [0 0 20 20] /XStep 20 /YStep 20";
+            let colors = "1 0 0 rg 0 0 10 10 re f 0 1 0 rg 10 10 10 10 re f";
+            pdf += &stream(10, &format!("{tile} /PaintType 1 /Resources <<>>"), colors);
+            pdf += &stream(11, &format!("{tile} /PaintType 2 /Resources <<>>"), tiles);
+            let mask = shading("DeviceGray", "0", "1");
+            let group = "/Type /XObject /Subtype /Form /BBox [0 0 300 300]\
+                         /Group <</S /Transparency /CS /DeviceGray>>";
+            let group = format!("{group} /Resources <</Shading <</S {mask}>>>>");
+            pdf += &stream(14, &group, "/S sh");
+            pdf += "trailer\n<</Size 15 /Root 1 0 R>>\nstartxref\n0\n%%EOF\n";
+            pdf.into_bytes()
+        };
+        let pdfium = library()?;
+        // Mean colors of small squares, which blurred edges do not change much, without the
+        // squares around the translated word.
+        let draw = |pdf: Vec<u8>, turned: bool| -> Result<Vec<[i32; 3]>> {
+            let read = pdfium.load_pdf_from_byte_vec(pdf, None)?;
+            let page = read.pages().get(0)?;
+            let bitmap =
+                page.render_with_config(&PdfRenderConfig::new().scale_page_by_factor(1.))?;
+            let (width, height) = (bitmap.width() as usize, bitmap.height() as usize);
+            let pixels = bitmap.as_rgba_bytes();
+            let mut squares = Vec::new();
+            for (y, x) in (0..height / 5).flat_map(|y| (0..width / 5).map(move |x| (y, x))) {
+                // Turned by 90 degrees, the word at the top is on the right.
+                if if turned { x > 40 } else { y < 20 } {
+                    continue;
+                }
+                let mut sum = [0; 3];
+                for at in (0..25).map(|n| ((y * 5 + n / 5) * width + x * 5 + n % 5) * 4) {
+                    for (sum, value) in sum.iter_mut().zip(&pixels[at..]) {
+                        *sum += i32::from(*value);
+                    }
+                }
+                squares.push(sum.map(|sum| sum / 25));
+            }
+            Ok(squares)
+        };
+        let area = "50 50 200 60 re f";
+        for (name, content) in [
+            ("gradient", format!("/Pattern cs /P scn {area}")),
+            (
+                "gradient line",
+                "/Pattern CS /P SCN 12 w 60 60 180 40 re S".into(),
+            ),
+            ("tiles", format!("/Pattern cs /T scn {area}")),
+            ("hatching", format!("/CU cs 0 0 1 /U scn {area}")),
+            ("shading", "q 50 50 200 60 re W n /S sh Q".into()),
+            (
+                "inline image",
+                "q 200 0 0 60 50 50 cm BI /W 2 /H 1 /BPC 8 /CS /RGB /F /AHx ID ff000000ff00> EI Q"
+                    .into(),
+            ),
+            ("soft mask", format!("q /M gs 0 0 1 rg {area} Q")),
+            (
+                "half transparent mask",
+                format!("q /H gs /M gs 0 0 1 rg {area} Q"),
+            ),
+            ("print color", format!("0.9 0.2 0 0.1 k {area}")),
+            ("light print gray", format!("0 0 0 0.25 k {area}")),
+            ("spot color", format!("/Spot cs 0.7 scn {area}")),
+            (
+                "symbol font",
+                "BT 0 0 1 rg /T3 40 Tf 50 60 Td (aaa) Tj ET".into(),
+            ),
+            (
+                "print color text",
+                "BT 0 1 1 0 k /F1 40 Tf 50 60 Td (123) Tj ET".into(),
+            ),
+            (
+                "gradient text",
+                "BT /Pattern cs /P scn /F1 40 Tf 50 60 Td (123) Tj ET".into(),
+            ),
+            (
+                "text as cutter",
+                format!("q BT /F1 40 Tf 7 Tr 50 60 Td (123) Tj ET 0 1 0 rg {area} Q"),
+            ),
+        ] {
+            for page in ["", "/Rotate 90", "/CropBox [20 20 290 290]"] {
+                let input = document(&content, page);
+                let output = translate(input.clone(), |text| {
+                    Ok(if text == "Farbe" { "Color" } else { text }.into())
+                })?;
+                let turned = page.contains("Rotate");
+                let (before, after) = (draw(input, turned)?, draw(output, turned)?);
+                let painted = before.iter().filter(|color| **color != [255; 3]).count();
+                assert!(painted > 30, "{name} {page}: nothing to compare");
+                let different = before
+                    .iter()
+                    .zip(&after)
+                    .filter(|(a, b)| (0..3).any(|c| (a[c] - b[c]).abs() > 60))
+                    .count();
+                assert!(
+                    different * 20 <= painted,
+                    "{name} {page}: {different} of {painted} squares differ"
+                );
+            }
         }
         Ok(())
     }

@@ -78,7 +78,7 @@ enum Event {
 fn receive_text(bytes: Vec<u8>) -> Result<String> {
     let text = String::from_utf8(bytes)?;
     ensure!(
-        !text.trim().is_empty() && text.chars().count() <= 5000,
+        !text.trim().is_empty() && text.chars().count() <= super::MAX_SECTION_CHARS,
         "Invalid PDF text section."
     );
     Ok(text)
@@ -215,7 +215,8 @@ fn run(
                             let translated = translator(&text)?;
                             check()?;
                             ensure!(
-                                !translated.trim().is_empty() && translated.len() <= 20_000,
+                                !translated.trim().is_empty()
+                                    && translated.len() <= super::MAX_TRANSLATION_BYTES,
                                 "Invalid PDF translation."
                             );
                             write_tx.send(Frame {
@@ -283,7 +284,7 @@ pub(crate) fn child_entry() -> Result<()> {
         input.bytes,
         |text| {
             ensure!(
-                text.len() <= 20_000 && text.chars().count() <= 5000,
+                text.chars().count() <= super::MAX_SECTION_CHARS,
                 "PDF text too large."
             );
             protocol::write(

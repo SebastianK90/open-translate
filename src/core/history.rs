@@ -194,23 +194,65 @@ pub fn push(
         return false;
     }
     entries.insert(0, entry);
-    let mut total = 0usize;
-    let mut count = 0usize;
-    entries.retain(|entry| {
-        let next = total.saturating_add(entry_bytes(entry));
-        if count >= MAX_ENTRIES || next > MAX_TEXT_BYTES {
+    // The oldest entries make room, but never a favorite. If only favorites are left, the
+    // new entry is not kept.
+    let mut total: usize = entries.iter().map(entry_bytes).sum();
+    while entries.len() > MAX_ENTRIES || total > MAX_TEXT_BYTES {
+        let oldest = entries.iter().rposition(|entry| !entry.favorite);
+        let removed = entries.remove(oldest.unwrap_or(0));
+        if oldest.unwrap_or(0) == 0 {
             return false;
         }
-        total = next;
-        count += 1;
-        true
-    });
+        total -= entry_bytes(&removed);
+    }
     true
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_full_history_drops_old_entries_but_no_favorites() {
+        let add = |entries: &mut Vec<HistoryEntry>, text: String| {
+            let request = TranslationRequest {
+                text: text.clone(),
+                source: "AUTO".into(),
+                target: "DE".into(),
+                style: Default::default(),
+            };
+            let translation = Translation {
+                text,
+                detected_source: "EN".into(),
+                target: String::new(),
+            };
+            push(entries, request, translation, WorkMode::Translate)
+        };
+        // Many short texts reach the number of entries, few long ones the size.
+        for (count, length) in [(MAX_ENTRIES + 20, 1), (80, 32_000)] {
+            let mut entries = Vec::new();
+            add(&mut entries, "favorite".into());
+            entries[0].favorite = true;
+            for n in 0..count {
+                assert!(add(&mut entries, format!("{n}{}", "x".repeat(length))));
+            }
+            assert!(entries.len() <= MAX_ENTRIES);
+            assert!(entries.iter().map(entry_bytes).sum::<usize>() <= MAX_TEXT_BYTES);
+            assert!(
+                entries[0]
+                    .request
+                    .text
+                    .starts_with(&(count - 1).to_string())
+            );
+            assert_eq!(entries.last().unwrap().request.text, "favorite");
+        }
+        let mut entries = Vec::new();
+        for n in 0..MAX_ENTRIES {
+            assert!(add(&mut entries, n.to_string()));
+            entries[0].favorite = true;
+        }
+        assert!(!add(&mut entries, "new".into()));
+        assert!(entries.len() == MAX_ENTRIES && entries.iter().all(|e| e.favorite));
+    }
     #[test]
     fn removing_one_entry_preserves_order_favorites_and_persisted_neighbors() {
         let mut entries = Vec::new();
