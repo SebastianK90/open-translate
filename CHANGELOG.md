@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.65 — 2026-12-25
 
 - PDF: text in a font of a browser PDF (Firefox or Chrome) that stays as it is, such as a number or a name, no longer disappears from a translated page.
 - PDF: gradients, patterns, print colors (CMYK), small inline images, soft shadows and text used as a cutout keep their look on a translated page. They turned black or disappeared, because the PDF library cannot write them. What it would lose is now kept as a picture.
