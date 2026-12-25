@@ -18,7 +18,7 @@ review and document an extension before expiry. The reason for each pending
 migration is recorded with the entry.
 
 The entries for ttf-parser and chrono were removed on 2026-12-25 together with the
-crates: `src/document/pdf/widths.rs` reads the character widths of the replacement
+crates: `src/document/pdf/truetype.rs` reads the character widths of the replacement
 fonts, and the vendored speech client formats its timestamps with `time`, which the
 cookie handling needs anyway.
 

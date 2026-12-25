@@ -1,18 +1,54 @@
 use anyhow::{Context, Result, ensure};
 use pdfium_render::prelude::*;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 mod keep;
 mod layout;
 mod paragraphs;
-mod widths;
+mod truetype;
 pub fn library() -> Result<&'static Pdfium> {
     crate::embedded_pdfium::library()
 }
 
+#[cfg(target_os = "windows")]
+fn windows_fonts() -> PathBuf {
+    PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into())).join("Fonts")
+}
+
+/// Fonts for the characters of a text that the replacement font lacks, the best one first.
+/// Only Windows always has fonts for Chinese, Japanese and Korean.
+#[cfg(target_os = "windows")]
+fn further_fonts(text: &str, bold: bool) -> Vec<PathBuf> {
+    let count =
+        |range: std::ops::RangeInclusive<char>| text.chars().filter(|c| range.contains(c)).count();
+    let (chinese, japanese, korean) = match bold {
+        true => ("msyhbd.ttc", "YuGothB.ttc", "malgunbd.ttf"),
+        false => ("msyh.ttc", "YuGothR.ttc", "malgun.ttf"),
+    };
+    // Chinese and Japanese draw the same characters differently. Japanese text always has
+    // kana; Chinese and Korean text can have a Japanese name in it.
+    let (han, kana, hangul) = (
+        count('\u{4e00}'..='\u{9fff}'),
+        count('\u{3040}'..='\u{30ff}'),
+        count('\u{ac00}'..='\u{d7a3}'),
+    );
+    let names = if hangul > kana.max(han) {
+        [korean, chinese, japanese]
+    } else if 5 * kana > han {
+        [japanese, chinese, korean]
+    } else {
+        [chinese, japanese, korean]
+    };
+    names.map(|name| windows_fonts().join(name)).into()
+}
+#[cfg(not(target_os = "windows"))]
+fn further_fonts(_: &str, _: bool) -> Vec<PathBuf> {
+    Vec::new()
+}
+
 fn font_path(family: &str, bold: bool, italic: bool) -> Result<PathBuf> {
     #[cfg(target_os = "windows")]
-    let root = PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into()))
-        .join("Fonts");
+    let root = windows_fonts();
     #[cfg(not(target_os = "windows"))]
     let root = {
         let bundled = std::env::current_exe().ok().and_then(|p| {
@@ -175,10 +211,18 @@ pub fn translate_cancellable(
             }
         }
     }
-    let mut fonts = std::collections::HashMap::new();
+    type Font = (PdfFontToken, truetype::Widths);
+    let mut fonts: HashMap<PathBuf, Font> = HashMap::new();
+    // A further font of the system, and the parts of it that are in the document.
+    struct Further {
+        data: Vec<u8>,
+        widths: truetype::Widths,
+        parts: Vec<Font>,
+    }
+    let mut further: HashMap<PathBuf, Option<Further>> = HashMap::new();
     for path in paths {
         check()?;
-        let widths = widths::widths(&std::fs::read(&path)?).context("Invalid PDF font.")?;
+        let widths = truetype::widths(&std::fs::read(&path)?).context("Invalid PDF font.")?;
         let token = document.fonts_mut().load_true_type_from_file(&path, true)?;
         fonts.insert(path, (token, widths));
     }
@@ -186,7 +230,8 @@ pub fn translate_cancellable(
     let mut layout_work = 0usize;
     let mut layout_spans = 0usize;
     let mut keep_work = keep::Work::default();
-    for (page_index, mut page) in (0..).zip(document.pages().iter()) {
+    for page_index in 0..document.pages().len() {
+        let mut page = document.pages().get(page_index)?;
         check()?;
         // Write the page content once, not after each of possibly thousands of object edits.
         page.set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
@@ -224,6 +269,7 @@ pub fn translate_cancellable(
             // Set again in the replacement font: the parts of several objects.
             local: bool,
             type3: bool,
+            bold: bool,
             matrix: PdfMatrix,
             size: PdfPoints,
             original_font: PdfFontToken,
@@ -296,7 +342,8 @@ pub fn translate_cancellable(
                     translatable: layout::translatable(&span.text, table_codes),
                     horizontal,
                     piece: paragraphs::Piece {
-                        text: span.text.clone(),
+                        // PDFs made with the fonts of Windows name brackets like this.
+                        text: span.text.replace('\u{fd3e}', "(").replace('\u{fd3f}', ")"),
                         x: x.value,
                         y: y.value,
                         right: right.value,
@@ -309,6 +356,7 @@ pub fn translate_cancellable(
                 index,
                 local: members.len() > 1,
                 type3: ["Regular", "Bold", "Italic", "BoldItalic"].contains(&font.name().as_str()),
+                bold,
                 members,
                 matrix,
                 size,
@@ -663,48 +711,144 @@ pub fn translate_cancellable(
         if replaced.iter().all(Option::is_none) {
             continue;
         }
+        // A character that the replacement font of a style lacks comes from a further font.
+        // Each one is added to the document only once.
+        let mut order: [Vec<PathBuf>; 2] = Default::default();
+        let texts: String = replaced.iter().flatten().map(String::as_str).collect();
+        for bold in [false, true] {
+            let has = |i: usize| styles[places[i].unit].bold == bold;
+            let changed = groups
+                .iter()
+                .zip(&replaced)
+                .filter(|(group, _)| group.iter().flatten().any(|&i| has(i)))
+                .filter_map(|(_, text)| text.as_deref());
+            let kept = (0..places.len())
+                .filter(|&i| {
+                    has(i) && (styles[places[i].unit].type3 || styles[places[i].unit].local)
+                })
+                .map(|i| places[i].span.text.as_str());
+            let paths: BTreeSet<_> = styles
+                .iter()
+                .filter(|s| s.bold == bold)
+                .map(|s| &s.local_font)
+                .collect();
+            let mut missing: BTreeSet<char> = changed.chain(kept).flat_map(str::chars).collect();
+            missing.retain(|c| {
+                !c.is_control() && paths.iter().any(|path| !fonts[*path].1.contains_key(c))
+            });
+            if missing.is_empty() {
+                continue;
+            }
+            for path in further_fonts(&texts, bold) {
+                check()?;
+                let font = further.entry(path.clone()).or_insert_with_key(|path| {
+                    let data = std::fs::read(path).ok()?;
+                    let widths = truetype::widths(&data)?;
+                    let parts = Vec::new();
+                    Some(Further {
+                        data,
+                        widths,
+                        parts,
+                    })
+                });
+                let Some(Further {
+                    data,
+                    widths,
+                    parts,
+                }) = font
+                else {
+                    continue;
+                };
+                let mut new = missing.clone();
+                new.retain(|c| widths.contains_key(c));
+                missing.retain(|c| !new.contains(c));
+                new.retain(|c| !parts.iter().any(|(_, widths)| widths.contains_key(c)));
+                if !new.is_empty()
+                    && let Some(part) = truetype::subset(data, &new)
+                    && let Some(widths) = truetype::widths(&part)
+                {
+                    let token = document
+                        .fonts_mut()
+                        .load_true_type_from_bytes(&part, true)?;
+                    parts.push((token, widths));
+                }
+                order[usize::from(bold)].push(path);
+            }
+        }
+        let font_of = |style: &Style, c: char| -> Option<&Font> {
+            let font = &fonts[&style.local_font];
+            std::iter::once(font)
+                .chain(
+                    order[usize::from(style.bold)]
+                        .iter()
+                        .filter_map(|path| further[path].as_ref())
+                        .flat_map(|font| &font.parts),
+                )
+                .find(|(_, widths)| widths.contains_key(&c))
+                .or(c.is_whitespace().then_some(font))
+        };
+        // The width of a text at the size of its style.
+        let measure = |style: &Style, text: &str| -> f32 {
+            text.chars()
+                .filter_map(|c| font_of(style, c)?.1.get(&c))
+                .sum::<f32>()
+                * style.size.value
+                * style.matrix.a()
+        };
         let original = keep::Original::new(&document, page_index)?;
         // Text in a Type 3 font cannot be written again. Browsers use such fonts for normal
         // text, which is set in the replacement font if that has all of its characters.
-        for (u, style) in styles.iter_mut().enumerate().filter(|(_, s)| s.type3) {
-            let widths = &fonts[&style.local_font].1;
-            let known = places
-                .iter()
-                .filter(|p| p.unit == u)
-                .flat_map(|p| p.span.text.chars())
-                .all(|c| c.is_whitespace() || widths.contains_key(&c));
+        for u in 0..styles.len() {
+            let style = &styles[u];
+            let known = style.type3
+                && places
+                    .iter()
+                    .filter(|p| p.unit == u)
+                    .flat_map(|p| p.span.text.chars())
+                    .all(|c| font_of(style, c).is_some());
             changed_units[u] |= known;
-            style.local |= known;
+            styles[u].local |= known;
         }
-        #[allow(clippy::too_many_arguments)]
-        fn make<'a>(
-            document: &PdfDocument<'a>,
-            fonts: &std::collections::HashMap<PathBuf, (PdfFontToken, widths::Widths)>,
-            style: &Style,
-            text: &str,
-            local: bool,
-            origin: (f32, f32),
-            room: f32,
-            scale: Option<f32>,
-        ) -> Result<PdfPageTextObject<'a>> {
-            let (token, widths) = &fonts[&style.local_font];
+        // One object per font: the characters its font lacks follow in another one.
+        let make = |style: &Style,
+                    text: &str,
+                    local: bool,
+                    origin: (f32, f32),
+                    room: f32,
+                    scale: Option<f32>|
+         -> Result<Vec<PdfPageTextObject<'_>>> {
+            let mut runs: Vec<(PdfFontToken, String, f32)> = Vec::new();
             if local {
-                ensure!(
-                    text.chars()
-                        .all(|c| c.is_whitespace() || widths.contains_key(&c)),
-                    "The local PDF font does not contain all characters of the target language."
-                );
+                for c in text.chars() {
+                    let (token, widths) = font_of(style, c).context(
+                        "The local PDF font does not contain all characters of the target language.",
+                    )?;
+                    if runs.last().is_none_or(|run| run.0 != *token) {
+                        runs.push((*token, String::new(), 0.));
+                    }
+                    let run = runs.last_mut().unwrap();
+                    run.1.push(c);
+                    run.2 += widths.get(&c).unwrap_or(&0.) * style.size.value;
+                }
+            } else {
+                runs.push((style.original_font, text.to_owned(), 0.));
             }
-            let font = if local { *token } else { style.original_font };
-            let mut object = PdfPageTextObject::new(document, text, font, style.size)?;
-            object.set_fill_color(style.fill)?;
-            object.set_render_mode(style.render)?;
-            object.set_stroke_color(style.stroke)?;
-            object.set_stroke_width(style.stroke_width)?;
-            let width = object.bounds()?.width().value.max(0.1);
+            let mut objects = Vec::new();
+            for (font, text, _) in &runs {
+                let mut object = PdfPageTextObject::new(&document, text, *font, style.size)?;
+                object.set_fill_color(style.fill)?;
+                object.set_render_mode(style.render)?;
+                object.set_stroke_color(style.stroke)?;
+                object.set_stroke_width(style.stroke_width)?;
+                objects.push(object);
+            }
+            let width = match &objects[..] {
+                [object] => object.bounds()?.width().value,
+                _ => runs.iter().map(|run| run.2).sum(),
+            };
             let fit = match scale {
                 Some(scale) => scale,
-                None if local => (room / width).min(1.0),
+                None if local => (room / width.max(0.1)).min(1.0),
                 None => 1.,
             };
             // Condense the text to 75 % at most, then make the font smaller. Below 35 %
@@ -712,16 +856,21 @@ pub fn translate_cancellable(
             let condense = fit.max(0.75);
             let shrink = (fit / condense).max(0.35);
             let m = style.matrix;
-            object.reset_matrix(PdfMatrix::new(
-                m.a() * condense * shrink,
-                m.b() * condense * shrink,
-                m.c() * shrink,
-                m.d() * shrink,
-                origin.0,
-                origin.1,
-            ))?;
-            Ok(object)
-        }
+            let (a, b) = (m.a() * condense * shrink, m.b() * condense * shrink);
+            let mut x = 0.;
+            for (object, (_, _, advance)) in objects.iter_mut().zip(&runs) {
+                object.reset_matrix(PdfMatrix::new(
+                    a,
+                    b,
+                    m.c() * shrink,
+                    m.d() * shrink,
+                    origin.0 + x * a,
+                    origin.1 + x * b,
+                ))?;
+                x += advance;
+            }
+            Ok(objects)
+        };
         // Units are disjoint, ascending index ranges; work backwards so indices stay valid.
         for u in (0..styles.len()).rev() {
             check()?;
@@ -735,9 +884,7 @@ pub fn translate_cancellable(
                 if owner[i].is_some_and(|g| replaced[g].is_some()) {
                     continue;
                 }
-                objects.push(make(
-                    &document,
-                    &fonts,
+                objects.extend(make(
                     style,
                     &place.span.text,
                     style.local,
@@ -754,7 +901,6 @@ pub fn translate_cancellable(
                 let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
                 let mut range_units = Vec::new();
                 for (unit, candidates, spot) in &styled[g] {
-                    let widths = &fonts[&styles[*unit].local_font].1;
                     // A symbol or number is only safe to style when it occurs once.
                     let certain = candidates
                         .iter()
@@ -765,7 +911,7 @@ pub fn translate_cancellable(
                             paragraphs::find(translated, candidates, &ranges, *spot)
                         && translated[range.clone()]
                             .chars()
-                            .all(|c| c.is_whitespace() || widths.contains_key(&c))
+                            .all(|c| font_of(&styles[*unit], c).is_some())
                     {
                         ranges.push(range);
                         range_units.push(*unit);
@@ -773,16 +919,6 @@ pub fn translate_cancellable(
                 }
                 let style_of = |token: &paragraphs::Token| {
                     token.style.map_or(main, |s| &styles[range_units[s]])
-                };
-                // Set the paragraph like a text editor: measured words, lines filled left
-                // to right, one scale for all lines so they look alike.
-                let measure = |style: &Style, text: &str| -> f32 {
-                    let widths = &fonts[&style.local_font].1;
-                    let em = style.size.value * style.matrix.a();
-                    text.chars()
-                        .filter_map(|c| widths.get(&c))
-                        .map(|width| width * em)
-                        .sum()
                 };
                 // A link is the same occurrence of its words as in the original: the same
                 // word may occur elsewhere in the paragraph without being a link.
@@ -798,9 +934,7 @@ pub fn translate_cancellable(
                 }
                 if group.len() == 1 && group[0].len() == 1 {
                     let first = &places[group[0][0]];
-                    let object = make(
-                        &document,
-                        &fonts,
+                    let made = make(
                         main,
                         translated,
                         true,
@@ -808,18 +942,22 @@ pub fn translate_cancellable(
                         first.span.available,
                         None,
                     )?;
-                    // One text object: a link lies at its share of the object's width.
-                    let bounds = object.bounds()?;
-                    let unit = bounds.width().value / measure(main, translated).max(0.1);
+                    // A link lies at its share of the width.
+                    let (Some(first_part), Some(last_part)) = (made.first(), made.last()) else {
+                        continue;
+                    };
+                    let left = first_part.bounds()?.left().value;
+                    let width = last_part.bounds()?.right().value - left;
+                    let unit = width / measure(main, translated).max(0.1);
                     for (n, range) in found {
-                        let to = |end: usize| {
-                            bounds.left().value + measure(main, &translated[..end]) * unit
-                        };
+                        let to = |end: usize| left + measure(main, &translated[..end]) * unit;
                         moves.push((n, vec![(to(range.start), to(range.end), first.piece.y)]));
                     }
-                    objects.push(object);
+                    objects.extend(made);
                     continue;
                 }
+                // Set the paragraph like a text editor: measured words, lines filled left
+                // to right, one scale for all lines so they look alike.
                 let tokens = paragraphs::tokens(translated, &ranges);
                 let width: Vec<f32> = tokens
                     .iter()
@@ -853,9 +991,7 @@ pub fn translate_cancellable(
                             _ => {
                                 if let Some((k, start, text)) = segment.take() {
                                     let style = if k == usize::MAX { main } else { &styles[k] };
-                                    objects.push(make(
-                                        &document,
-                                        &fonts,
+                                    objects.extend(make(
                                         style,
                                         &text,
                                         true,
@@ -877,9 +1013,7 @@ pub fn translate_cancellable(
                     }
                     if let Some((k, start, text)) = segment {
                         let style = if k == usize::MAX { main } else { &styles[k] };
-                        objects.push(make(
-                            &document,
-                            &fonts,
+                        objects.extend(make(
                             style,
                             &text,
                             true,
@@ -1463,6 +1597,146 @@ mod tests {
             plain.contains("Cena") && !plain.contains("Guten"),
             "{text:?}"
         );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "Requires embedded PDFium and replacement system fonts"]
+    fn a_font_reduced_to_some_characters_draws_them_the_same() -> Result<()> {
+        // É is put together from two glyphs. Two parts of one font are on the same page.
+        let texts = ["ÉA", "(½) x"];
+        let full = std::fs::read(font_path("Arial", false, false)?)?;
+        let parts = texts.map(|text| truetype::subset(&full, &text.chars().collect()).unwrap());
+        for (part, text) in parts.iter().zip(texts) {
+            assert!(part.len() < full.len() / 4, "{}", part.len());
+            let widths = truetype::widths(part).unwrap();
+            assert_eq!(widths.len(), text.chars().count());
+        }
+        let pdfium = library()?;
+        let mut pictures = Vec::new();
+        for fonts in [[&full, &full], [&parts[0], &parts[1]]] {
+            let mut doc = pdfium.create_new_pdf()?;
+            let mut page = doc.pages_mut().create_page_at_end(PdfPagePaperSize::a4())?;
+            for ((font, text), y) in fonts.into_iter().zip(texts).zip([700., 600.]) {
+                let token = doc.fonts_mut().load_true_type_from_bytes(font, true)?;
+                page.objects_mut().create_text_object(
+                    PdfPoints::new(50.),
+                    PdfPoints::new(y),
+                    text,
+                    token,
+                    PdfPoints::new(40.),
+                )?;
+            }
+            drop(page);
+            let read = pdfium.load_pdf_from_byte_vec(doc.save_to_bytes()?, None)?;
+            let page = read.pages().get(0)?;
+            let picture = page.render_with_config(&PdfRenderConfig::new().set_target_width(800))?;
+            pictures.push((picture.as_raw_bytes(), page.text()?.all()));
+        }
+        assert!(pictures[0].0.iter().any(|v| *v < 100));
+        assert!(pictures[0].0 == pictures[1].0);
+        assert!(
+            texts.iter().all(|text| pictures[1].1.contains(text)),
+            "{:?}",
+            pictures[1].1
+        );
+        Ok(())
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore = "Requires embedded PDFium and the Chinese, Japanese and Korean fonts of Windows"]
+    fn chinese_japanese_and_korean_translations_use_the_fonts_of_windows() -> Result<()> {
+        let pdfium = library()?;
+        let mut doc = pdfium.create_new_pdf()?;
+        let regular = doc.fonts_mut().helvetica();
+        let bold = doc.fonts_mut().helvetica_bold();
+        for lines in [
+            &[
+                (700., "The first line of a paragraph about Rust", regular),
+                (680., "goes on in the second line (2026).", regular),
+                (600., "A bold title", bold),
+            ][..],
+            // A page with some characters of the first one and some new ones.
+            &[(700., "Second page", regular)],
+        ] {
+            let mut page = doc.pages_mut().create_page_at_end(PdfPagePaperSize::a4())?;
+            for (y, text, font) in lines {
+                page.objects_mut().create_text_object(
+                    PdfPoints::new(50.),
+                    PdfPoints::new(*y),
+                    text,
+                    *font,
+                    PdfPoints::new(16.),
+                )?;
+            }
+        }
+        let input = doc.save_to_bytes()?;
+        let usual = translate(input.clone(), |text| Ok(text.to_uppercase()))?.len();
+        for texts in [
+            [
+                "这是关于Rust的段落的第一行，它在第二行继续，这里有足够的文字来换行（2026年）。",
+                "粗体标题",
+                "第二页有新的内容",
+            ],
+            [
+                "これはRustについての段落の最初の行で、二行目に続きます。改行に十分な長さです（2026年）。",
+                "太字の見出し",
+                "二ページ目の新しい内容",
+            ],
+            [
+                "이것은 Rust에 대한 단락의 첫 번째 줄이며 두 번째 줄에서 계속됩니다 (2026).",
+                "굵은 제목",
+                "두 번째 페이지의 새 내용",
+            ],
+        ] {
+            let output = translate(input.clone(), |text| {
+                Ok(match &text[..3] {
+                    "The" => texts[0],
+                    "A b" => texts[1],
+                    _ => texts[2],
+                }
+                .into())
+            })?;
+            // Only the characters in use are added, not a whole font of 10 to 20 MB.
+            let added = output.len().saturating_sub(usual);
+            assert!(added < 200_000, "{texts:?}: {added}");
+            // Translating the result again reads the same text.
+            let mut calls = String::new();
+            translate(output.clone(), |text| {
+                calls.push_str(text);
+                Ok(text.to_owned())
+            })?;
+            let plain = |text: &str| text.replace([' ', '\u{a0}'], "");
+            for text in texts {
+                assert!(plain(&calls).contains(&plain(text)), "{text}: {calls}");
+            }
+            // Every character is drawn, and "Rust" stays in the usual font.
+            let read = pdfium.load_pdf_from_byte_vec(output, None)?;
+            for page in read.pages().iter() {
+                let picture =
+                    page.render_with_config(&PdfRenderConfig::new().set_target_width(1190))?;
+                let (pixels, row) = (picture.as_raw_bytes(), 4 * picture.width() as usize);
+                let scale = picture.width() as f32 / page.width().value;
+                let mut names = BTreeSet::new();
+                for object in page.objects().iter() {
+                    let text = object.as_text_object().unwrap();
+                    names.insert(text.font().name());
+                    let bounds = object.bounds()?.to_rect();
+                    let top = ((page.height() - bounds.top()).value * scale) as usize;
+                    let bottom = ((page.height() - bounds.bottom()).value * scale) as usize;
+                    let (left, right) = (
+                        (bounds.left().value * scale) as usize,
+                        (bounds.right().value * scale) as usize,
+                    );
+                    let ink = (top..bottom)
+                        .flat_map(|y| &pixels[y * row + 4 * left..y * row + 4 * right])
+                        .any(|v| *v < 128);
+                    assert!(ink || text.text().trim().is_empty(), "{:?}", text.text());
+                }
+                assert!(names.iter().any(|name| name.contains('+')), "{names:?}");
+            }
+        }
         Ok(())
     }
 

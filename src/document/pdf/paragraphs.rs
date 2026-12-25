@@ -355,11 +355,14 @@ pub(super) struct Token {
     pub style: Option<usize>,
 }
 
+/// Japanese, Chinese and Thai are written without spaces between words.
+fn unspaced(c: char) -> bool {
+    matches!(c, '\u{0e00}'..='\u{0e7f}' | '\u{3000}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ffef}')
+}
+
 /// Splits a translation into tokens: words, also cut where a style range begins or
-/// ends. Japanese, Chinese and Thai are written without spaces and may break between
-/// any two characters.
+/// ends. Scripts without spaces may break between any two characters.
 pub(super) fn tokens(text: &str, styles: &[std::ops::Range<usize>]) -> Vec<Token> {
-    let unspaced = |c: char| matches!(c, '\u{0e00}'..='\u{0e7f}' | '\u{3000}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ffef}');
     // Closing punctuation never starts a line.
     let closing = |c: char| "、。，．・：；！？）］｝」』】〉》〕".contains(c);
     let style = |at: usize| styles.iter().position(|r| r.contains(&at));
@@ -492,8 +495,8 @@ fn occurrences(text: &str, needle: &str) -> Vec<std::ops::Range<usize>> {
         return Vec::new();
     }
     // A letter or digit at either end must not continue into a longer word; a bracket
-    // ("[3]" right after a year) may touch anything.
-    let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    // ("[3]" right after a year) or a script without spaces may touch anything.
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() && !unspaced(c));
     lower
         .match_indices(&needle)
         .map(|(start, _)| start..start + needle.len())

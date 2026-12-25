@@ -6,6 +6,8 @@
 - PDF: gradients, patterns, print colors (CMYK), small inline images, soft shadows and text used as a cutout keep their look on a translated page. They turned black or disappeared, because the PDF library cannot write them. What it would lose is now kept as a picture.
 - PDF: a page without translated text is not written again and stays exactly as it was.
 - PDF: the items of a list stay separate, also with drawn bullets, the bullets of Word, and numbers.
+- PDF on Windows: translations into Chinese, Japanese and Korean work. The characters come from the fonts of Windows, and only the ones in use are put into the PDF, so it stays small. On Linux such a translation still stops with a message.
+- PDF: brackets in a PDF that the app made on Windows are read as brackets. They were read as rare Arabic ones, which stopped another translation on Linux.
 - Documents: a paragraph may have up to 15,000 characters. A single one with more than 5,000 stopped the whole document.
 - Linux: text recognition no longer runs into the time limit on computers with many processor cores.
 - Favorites are never deleted from a full history. The oldest other entries go first, and a new one is not kept when only favorites remain.
