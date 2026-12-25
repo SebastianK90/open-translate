@@ -1701,19 +1701,11 @@ mod tests {
             // Only the characters in use are added, not a whole font of 10 to 20 MB.
             let added = output.len().saturating_sub(usual);
             assert!(added < 200_000, "{texts:?}: {added}");
-            // Translating the result again reads the same text.
-            let mut calls = String::new();
-            translate(output.clone(), |text| {
-                calls.push_str(text);
-                Ok(text.to_owned())
-            })?;
-            let plain = |text: &str| text.replace([' ', '\u{a0}'], "");
-            for text in texts {
-                assert!(plain(&calls).contains(&plain(text)), "{text}: {calls}");
-            }
             // Every character is drawn, and "Rust" stays in the usual font.
             let read = pdfium.load_pdf_from_byte_vec(output, None)?;
+            let mut written = String::new();
             for page in read.pages().iter() {
+                written.push_str(&page.text()?.all());
                 let picture =
                     page.render_with_config(&PdfRenderConfig::new().set_target_width(1190))?;
                 let (pixels, row) = (picture.as_raw_bytes(), 4 * picture.width() as usize);
@@ -1735,6 +1727,10 @@ mod tests {
                     assert!(ink || text.text().trim().is_empty(), "{:?}", text.text());
                 }
                 assert!(names.iter().any(|name| name.contains('+')), "{names:?}");
+            }
+            let plain = |text: &str| text.split_whitespace().collect::<String>();
+            for text in texts {
+                assert!(plain(&written).contains(&plain(text)), "{text}: {written}");
             }
         }
         Ok(())
