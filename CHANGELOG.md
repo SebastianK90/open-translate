@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.68 — 2026-12-26
 
 - PDF: Arabic works, as the target and as the source. The letters are joined, and the lines run from right to left and start at the right edge of their column, also in lists and tables. Before, the letters came out unconnected and in the reverse order, and an Arabic PDF was sent to the translator backwards.
 - PDF: a bold or italic name keeps its style when it is translated differently within the sentence than on its own ("Teutschland" → «Германия»). It is recognized by its quotation marks, also when the translation adds some. A word elsewhere in the paragraph no longer becomes italic instead.
