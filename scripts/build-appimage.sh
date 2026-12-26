@@ -119,12 +119,16 @@ env -u APPDIR -u LD_LIBRARY_PATH "$bin/tesseract" --version
 compgen -G "$appdir/usr/lib/libtesseract.so*" >/dev/null
 for lang in eng deu fra ces ita jpn; do test -s "$tessdata/$lang.traineddata"; done
 for font in DejaVuSans.ttf DejaVuSans-Bold.ttf DejaVuSans-Oblique.ttf DejaVuSans-BoldOblique.ttf; do test -s "$appdir/usr/share/fonts/truetype/dejavu/$font"; done
-# Exercise model initialization and OCR with a generated grayscale PGM.
-node - "$verify_dir/ocr-fixture.pgm" <<'NODE'
-const fs = require('node:fs');
-fs.writeFileSync(process.argv[2], Buffer.concat([Buffer.from('P5\n100 100\n255\n'), Buffer.alloc(10000, 255)]));
-NODE
-env -u APPDIR -u LD_LIBRARY_PATH "$bin/tesseract" "$verify_dir/ocr-fixture.pgm" stdout --tessdata-dir "$tessdata" -l eng+deu+fra+ces+ita+jpn --psm 6 > "$verify_dir/ocr-result.txt"
+# Every model has to load, and the packaged program has to read a picture as the app does.
+packed_ocr() {
+  env -u APPDIR -u LD_LIBRARY_PATH OMP_THREAD_LIMIT=1 "$bin/tesseract" --tessdata-dir "$tessdata" stdin stdout -l "$1" < tests/fixtures/ocr-german.png
+}
+for lang in eng deu fra ces ita jpn; do packed_ocr "$lang" >/dev/null; done
+text="$(packed_ocr eng+deu+fra+ces+ita+jpn)"
+if [[ "$text" != *'Schöne Grüße aus Köln'* ]]; then
+  printf 'The packaged text recognition read this instead of the test picture:\n%s\n' "$text" >&2
+  exit 1
+fi
 for executable in "$bin/open-translate" "$bin/tesseract"; do
   if env -u LD_LIBRARY_PATH ldd "$executable" | grep -q 'not found'; then
     echo "Missing bundled native dependency: $executable" >&2
