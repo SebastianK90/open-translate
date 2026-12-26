@@ -194,6 +194,12 @@ impl Text {
         Self { characters, levels }
     }
 
+    /// The whole text as it stands from left to right on one line.
+    pub(super) fn shown(&self) -> String {
+        let line = self.line(0..usize::MAX);
+        line.into_iter().map(|(_, c)| c).collect()
+    }
+
     /// The characters of a line as they stand from left to right, each with its place in
     /// the text.
     pub(super) fn line(&self, range: Range<usize>) -> Vec<(usize, char)> {

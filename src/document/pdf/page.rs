@@ -1,0 +1,296 @@
+//! The text of a page before anything changes: its parts with their look and place, and the
+//! paragraphs they form.
+use super::{
+    fonts::{font_path, font_style},
+    layout,
+    paragraphs::{self, Paragraph, Piece},
+    rtl,
+};
+use anyhow::{Result, ensure};
+use pdfium_render::prelude::*;
+use std::path::PathBuf;
+
+/// The look of one or more text objects that are one unit, read before any is removed.
+pub(super) struct Style {
+    /// The first of its objects.
+    pub index: usize,
+    pub members: Vec<usize>,
+    /// Set again in the replacement font: the parts of several objects.
+    pub local: bool,
+    pub type3: bool,
+    pub bold: bool,
+    pub matrix: PdfMatrix,
+    pub size: PdfPoints,
+    pub original_font: PdfFontToken,
+    pub local_font: PathBuf,
+    pub fill: PdfColor,
+    pub stroke: PdfColor,
+    pub stroke_width: PdfPoints,
+    pub render: PdfPageTextRenderMode,
+}
+
+/// One span of a unit, with its place on the page.
+pub(super) struct Place {
+    pub unit: usize,
+    pub span: layout::Span,
+    pub translatable: bool,
+    pub horizontal: bool,
+    /// Its line is written from right to left.
+    pub right: bool,
+    pub piece: Piece,
+}
+
+pub(super) struct Source {
+    pub styles: Vec<Style>,
+    pub places: Vec<Place>,
+    /// The pieces of all places in the direction of reading. Everything about a line in
+    /// Arabic is the other way round, so its places are turned and x grows from right to left.
+    pub reading: Vec<Piece>,
+    pub groups: Vec<Paragraph>,
+}
+
+/// The sides [left, bottom, right, top] of an object.
+pub(super) fn sides(bounds: PdfRect) -> [f32; 4] {
+    [bounds.left(), bounds.bottom(), bounds.right(), bounds.top()].map(|side| side.value)
+}
+
+/// The same sides in the direction of reading.
+pub(super) fn turned(right: bool, [left, bottom, end, top]: [f32; 4]) -> [f32; 4] {
+    match right {
+        true => [-end, bottom, -left, top],
+        false => [left, bottom, end, top],
+    }
+}
+
+impl Source {
+    pub(super) fn read(
+        page: &PdfPage<'_>,
+        units: Vec<layout::Unit>,
+        check: &mut impl FnMut() -> Result<()>,
+    ) -> Result<Self> {
+        let (styles, mut places) = parts(page, units, check)?;
+        let shown: String = places.iter().map(|p| p.span.text.as_str()).collect();
+        let source_right = rtl::starts_right(&shown);
+        for place in &mut places {
+            place.right = source_right;
+            place.piece.text = rtl::read(&place.piece.text, place.right);
+        }
+        let reading: Vec<Piece> = places
+            .iter()
+            .map(|place| match place.right {
+                true => place.piece.clone().turned(),
+                false => place.piece.clone(),
+            })
+            .collect();
+        let groups = groups(page, &places, &reading);
+        Ok(Self {
+            styles,
+            places,
+            reading,
+            groups,
+        })
+    }
+
+    pub(super) fn text(&self, g: usize) -> String {
+        paragraphs::text(&self.reading, &self.groups[g])
+    }
+
+    pub(super) fn first(&self, g: usize) -> &Place {
+        &self.places[self.groups[g][0][0]]
+    }
+
+    /// Whether a group is a single span.
+    pub(super) fn single(&self, g: usize) -> bool {
+        self.groups[g].len() == 1 && self.groups[g][0].len() == 1
+    }
+
+    /// The unit holding most of a group's characters gives the paragraph its style.
+    pub(super) fn main_unit(&self, g: usize) -> usize {
+        let mut weight = std::collections::HashMap::new();
+        for &i in self.groups[g].iter().flatten() {
+            let place = &self.places[i];
+            *weight.entry(place.unit).or_insert(0) += place.span.text.len();
+        }
+        weight
+            .into_iter()
+            .max_by_key(|&(unit, w)| (w, std::cmp::Reverse(unit)))
+            .unwrap()
+            .0
+    }
+
+    /// What makes a unit look different from another one.
+    pub(super) fn look(&self, unit: usize) -> (&PathBuf, [u8; 4], i32) {
+        let style = &self.styles[unit];
+        let f = style.fill;
+        (
+            &style.local_font,
+            [f.red(), f.green(), f.blue(), f.alpha()],
+            // Smaller parts (a rank "(3.)", a footnote mark) keep their size.
+            (style.size.value * style.matrix.d().abs() * 10.).round() as i32,
+        )
+    }
+
+    /// Text that is set again as it was. Arabic letters get their joined forms back.
+    pub(super) fn kept_text(&self, place: &Place) -> String {
+        let text = &place.piece.text;
+        if !rtl::contains(text) {
+            return place.span.text.clone();
+        }
+        rtl::Text::new(text, place.right || rtl::starts_right(text)).shown()
+    }
+}
+
+/// Every unit with its style, and all of their spans.
+fn parts(
+    page: &PdfPage<'_>,
+    units: Vec<layout::Unit>,
+    check: &mut impl FnMut() -> Result<()>,
+) -> Result<(Vec<Style>, Vec<Place>)> {
+    let regions: Vec<_> = page
+        .objects()
+        .iter()
+        .enumerate()
+        .filter(|(_, object)| object.as_text_object().is_some())
+        .map(|(index, object)| object.bounds().map(|bounds| (index, bounds.to_rect())))
+        .collect::<std::result::Result<_, _>>()?;
+    let content_right = regions
+        .iter()
+        .map(|(_, rect)| rect.right().value)
+        .fold(0f32, f32::max);
+    let mut styles = Vec::with_capacity(units.len());
+    let mut places = Vec::new();
+    for (unit, layout::Unit { members, mut spans }) in units.into_iter().enumerate() {
+        check()?;
+        let index = members[0];
+        let original = page.objects().get(index)?;
+        let text = original.as_text_object().unwrap();
+        ensure!(
+            spans
+                .iter()
+                .all(|span| span.text.chars().count() <= crate::document::MAX_SECTION_CHARS),
+            "A PDF text object exceeds 15,000 characters."
+        );
+        let matrix = text.matrix()?;
+        let size = text.unscaled_font_size();
+        let horizontal = matrix.b().abs() < 0.0001
+            && matrix.c().abs() < 0.0001
+            && matrix.a() > 0.
+            && matrix.d() > 0.;
+        if spans.len() > 1 && horizontal {
+            let last = spans.last_mut().unwrap();
+            let (left, baseline) =
+                matrix.apply_to_points(PdfPoints::new(last.x), PdfPoints::new(last.y));
+            let tolerance = size.value * matrix.d() * 0.4;
+            let right = regions
+                .iter()
+                .filter(|(other, rect)| {
+                    !members.contains(other)
+                        && rect.left().value > left.value + 0.1
+                        && rect.bottom().value <= baseline.value + tolerance
+                        && rect.top().value >= baseline.value - tolerance
+                })
+                .map(|(_, rect)| rect.left().value)
+                .fold(content_right, f32::min);
+            let (right, _) = matrix
+                .invert()
+                .apply_to_points(PdfPoints::new(right), baseline);
+            last.available = (right.value - last.x - size.value * 0.3).max(last.width);
+        }
+        let table_codes = spans.len() > 1
+            && spans
+                .iter()
+                .any(|span| span.text.chars().any(|c| c.is_ascii_digit()));
+        let font = text.font();
+        let (bold, italic) = font_style(&font);
+        let local_font = font_path(&font.name(), bold, italic)?;
+        for span in spans {
+            let (x, y) = matrix.apply_to_points(PdfPoints::new(span.x), PdfPoints::new(span.y));
+            let (right, _) =
+                matrix.apply_to_points(PdfPoints::new(span.x + span.width), PdfPoints::new(span.y));
+            places.push(Place {
+                unit,
+                translatable: layout::translatable(&span.text, table_codes),
+                horizontal,
+                right: false,
+                piece: Piece {
+                    // PDFs made with the fonts of Windows name brackets like this.
+                    text: span.text.replace('\u{fd3e}', "(").replace('\u{fd3f}', ")"),
+                    x: x.value,
+                    y: y.value,
+                    right: right.value,
+                    size: size.value * matrix.d().abs(),
+                },
+                span,
+            });
+        }
+        styles.push(Style {
+            index,
+            local: members.len() > 1,
+            type3: ["Regular", "Bold", "Italic", "BoldItalic"].contains(&font.name().as_str()),
+            bold,
+            members,
+            matrix,
+            size,
+            original_font: font.token(),
+            local_font,
+            fill: text.fill_color()?,
+            stroke: text.stroke_color()?,
+            stroke_width: text.stroke_width()?,
+            render: text.render_mode(),
+        });
+    }
+    Ok((styles, places))
+}
+
+/// Horizontal text is translated paragraph by paragraph: a sentence split by links, bold
+/// words or font fallbacks is one text for the translator. Turned text stays as it is.
+fn groups(page: &PdfPage<'_>, places: &[Place], reading: &[Piece]) -> Vec<Paragraph> {
+    // Thin vertical lines are table cell borders: text does not join across them.
+    let walls: Vec<[f32; 4]> = page
+        .objects()
+        .iter()
+        .filter(|object| object.as_path_object().is_some())
+        .filter_map(|object| object.bounds().ok())
+        .map(|b| b.to_rect())
+        .filter(|r| r.width().value <= 2. && r.height().value >= 4.)
+        .map(sides)
+        .collect();
+    // Small graphics can be drawn list bullets.
+    let marks: Vec<[f32; 4]> = page
+        .objects()
+        .iter()
+        .filter(|object| object.as_text_object().is_none())
+        .filter_map(|object| object.bounds().ok())
+        .map(|b| b.to_rect())
+        .filter(|r| r.width().value.max(r.height().value) <= 20.)
+        .map(sides)
+        .collect();
+    let mut groups = Vec::new();
+    for right in [false, true] {
+        let own: Vec<usize> = (0..places.len())
+            .filter(|&i| places[i].horizontal && places[i].right == right)
+            .collect();
+        let pieces: Vec<_> = own.iter().map(|&i| reading[i].clone()).collect();
+        let walls: Vec<_> = walls
+            .iter()
+            .map(|wall| {
+                let [left, bottom, end, top] = turned(right, *wall);
+                ((left + end) / 2., bottom, top)
+            })
+            .collect();
+        let marks: Vec<_> = marks.iter().map(|mark| turned(right, *mark)).collect();
+        let found = paragraphs::paragraphs(&pieces, &walls, &marks);
+        groups.extend(found.into_iter().map(|paragraph| -> Paragraph {
+            let lines = paragraph.into_iter();
+            lines
+                .map(|line| line.into_iter().map(|i| own[i]).collect())
+                .collect()
+        }));
+    }
+    groups.extend(
+        (0..places.len())
+            .filter(|&i| !places[i].horizontal)
+            .map(|i| vec![vec![i]]),
+    );
+    groups
+}
