@@ -15,3 +15,5 @@ select:not([multiple]){appearance:none;padding-right:32px;background-image:linea
 .overlay #language-dialog .dialog-header h2{font-size:17px;margin:0}
 .overlay #language-dialog #language-search{flex-shrink:0;padding:8px}
 .overlay #language-dialog .language-list{min-height:0;overflow:auto;margin-top:0}
+/* Each paragraph of a text goes in the direction of its own letters (Arabic, Hebrew). */
+#source-text,#result-display,#quick-output,.share-preview,.history-preview{unicode-bidi:plaintext;text-align:start}

@@ -204,6 +204,9 @@ const fs=require('node:fs'),http=require('node:http'),assert=require('node:asser
    await page.locator('#swap').click();const {config}=await page.evaluate(()=>window.testCalls.filter(x=>x.name==='save_settings').at(-1).args);return `${config.source}-${config.target}`;};
   assert.equal(await swapped('AUTO','DE','DE','EN'),'AUTO-DE');assert.equal(await swapped('AUTO','DE','EN'),'AUTO-EN');assert.equal(await swapped('AUTO','DE','fr'),'AUTO-FR');
   assert.equal(await swapped('AUTO','DE'),'AUTO-EN');assert.equal(await swapped('AUTO','EN'),'AUTO-DE');assert.equal(await swapped('EN','DE','EN'),'DE-EN');assert.equal(await swapped('DE','EN','EN','DE'),'DE-EN');
+  // Each paragraph goes in the direction of its letters: the period of an Arabic one stands at the left, that of an English one at the right.
+  const periods=await page.evaluate(()=>['result-display','quick-output'].map(id=>{const el=document.getElementById(id),text='مرحبا (Open Translate) 2026.\nHello world.';el.textContent=text;for(let e=el;e;e=e.parentElement)e.hidden=false;const x=i=>{const r=document.createRange();r.setStart(el.firstChild,i);r.setEnd(el.firstChild,i+1);return r.getBoundingClientRect().x;};const line=text.indexOf('\n');return [x(line-1)<x(0),x(text.length-1)>x(line+1),x(0)>x(line+1)];}));
+  assert.deepEqual(periods,[[true,true,true],[true,true,true]]);
   assert.deepEqual(errors,[]);
   console.log('UI checks passed: six UI languages, localized settings/overlay/styles, persisted locale, unchanged user text, editor layout, styles, startup policies, races, safe rendering.');
  } finally {await browser.close();server.close();}

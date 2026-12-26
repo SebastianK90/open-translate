@@ -10,10 +10,10 @@ mod layout;
 mod links;
 mod page;
 mod paragraphs;
-mod rtl;
 mod texts;
 mod truetype;
 mod write;
+use super::rtl;
 pub use fonts::has_east_asian_font;
 
 pub fn library() -> Result<&'static Pdfium> {

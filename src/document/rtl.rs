@@ -1,6 +1,6 @@
-//! Text written from right to left (Arabic, Hebrew). PDFium puts the characters it is given
-//! next to each other from left to right and does not join letters. So each line gets the
-//! joined letter forms and the order in which they stand on the page here.
+//! Text written from right to left (Arabic, Hebrew). For PDFs: PDFium puts the characters it
+//! is given next to each other from left to right and does not join letters. So each line gets
+//! the joined letter forms and the order in which they stand on the page here.
 use std::ops::Range;
 use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 

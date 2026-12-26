@@ -2,9 +2,11 @@
 use anyhow::{Result, bail, ensure};
 use std::io::{Cursor, Read, Write};
 
+mod direction;
 mod office_security;
 pub mod pdf;
 pub(crate) mod pdf_worker;
+mod rtl;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_EXPANDED: u64 = 128 * 1024 * 1024;
 const MAX_XML_NODES: usize = 250_000;
@@ -117,6 +119,12 @@ fn office(
     // the font fit of a Word document, which also touches its styles.
     let mut translated = std::collections::HashMap::new();
     let mut widths = (0., 0.);
+    let mut letters = direction::Letters::default();
+    let mut translator = |text: &str| {
+        let translation = translator(text)?;
+        letters.count(text, &translation);
+        Ok(translation)
+    };
     let read = |part: &mut zip::read::ZipFile<'_, Cursor<Vec<u8>>>,
                 check: &mut dyn FnMut() -> Result<()>|
      -> Result<Vec<u8>> {
@@ -162,10 +170,24 @@ fn office(
         } && name.ends_with(".xml");
         if editable {
             let data = read(&mut part, check)?;
-            let (data, n) =
-                xml_limited(&data, translator, check, &budget, &mut nodes, &mut widths)?;
+            let (data, n) = xml_limited(
+                &data,
+                &mut translator,
+                check,
+                &budget,
+                &mut nodes,
+                &mut widths,
+            )?;
             count += n;
             translated.insert(i, data);
+        }
+    }
+    if let Some(right) = letters.right() {
+        for data in translated.values_mut() {
+            check()?;
+            let turned = direction::set(std::str::from_utf8(data)?, right)?;
+            budget.charge(turned.len())?;
+            *data = turned.into_bytes();
         }
     }
     let fit = if ext == "docx" { fit(widths) } else { None };
