@@ -277,6 +277,10 @@ pub(crate) fn child_entry() -> Result<()> {
         std::env::var_os("OPEN_TRANSLATE_PDF_WORKER").as_deref() == Some(std::ffi::OsStr::new("1")),
         "Invalid PDF process call."
     );
+    // The engine is a file that has to be loaded first. An error comes back in the translation.
+    let _ = super::pdf::library();
+    #[cfg(target_os = "linux")]
+    limits::lock(super::pdf::bundled_fonts())?;
     let mut stdin = std::io::stdin().lock();
     let mut stdout = std::io::stdout().lock();
     let input = protocol::read(&mut stdin, &[INPUT])?;

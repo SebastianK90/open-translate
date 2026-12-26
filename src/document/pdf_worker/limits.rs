@@ -1,5 +1,5 @@
-//! Operating-system resource limits for the short-lived PDF subprocess.
-//! These limits do not isolate filesystem access granted to the current user.
+//! Operating-system limits for the short-lived PDF subprocess. Only Linux also limits the
+//! files that it can use; on Windows it has the access of the current user.
 use std::process::{Child, Command};
 
 pub(super) const MEMORY_BYTES: usize = 2 * 1024 * 1024 * 1024;
@@ -75,6 +75,151 @@ pub(super) fn configure(command: &mut Command) -> anyhow::Result<()> {
             Ok(())
         });
     }
+    Ok(())
+}
+
+/// Locks the PDF process in before it gets the PDF: from here on it reads nothing but `/usr`
+/// and the bundled fonts, changes no file, opens no connection and starts no program.
+#[cfg(target_os = "linux")]
+pub(super) fn lock(fonts: Option<std::path::PathBuf>) -> anyhow::Result<()> {
+    lock_files(fonts)?;
+    #[cfg(target_arch = "x86_64")]
+    lock_calls()?;
+    Ok(())
+}
+
+/// The version of Landlock, which came with Linux 5.13. None where a system has it not or has
+/// it switched off.
+#[cfg(target_os = "linux")]
+fn landlock() -> Option<i64> {
+    const VERSION: libc::c_uint = 1;
+    let none = std::ptr::null::<u64>();
+    // SAFETY: the kernel only answers with its version here.
+    let version =
+        unsafe { libc::syscall(libc::SYS_landlock_create_ruleset, none, 0usize, VERSION) };
+    (version > 0).then_some(version)
+}
+
+/// PDFs have to work without Landlock too, so then the other limits are all.
+#[cfg(target_os = "linux")]
+fn lock_files(fonts: Option<std::path::PathBuf>) -> anyhow::Result<()> {
+    use std::os::{
+        fd::{AsRawFd, FromRawFd, OwnedFd},
+        unix::fs::OpenOptionsExt,
+    };
+    #[repr(C, packed)]
+    struct PathBeneath {
+        allowed: u64,
+        parent: i32,
+    }
+    const PATH_BENEATH: libc::c_int = 1;
+    const READ: u64 = 1 << 2 | 1 << 3;
+    let error = |what: &str| anyhow::anyhow!("{what}: {}", std::io::Error::last_os_error());
+    let Some(version) = landlock() else {
+        return Ok(());
+    };
+    // How many kinds of access this version knows. Everything that is not allowed is refused.
+    let kinds = match version {
+        1 => 13,
+        2 => 14,
+        3 | 4 => 15,
+        _ => 16,
+    };
+    let refused: u64 = (1 << kinds) - 1;
+    // SAFETY: the pointers are valid for the given sizes, and the descriptor is new.
+    let rules = unsafe {
+        let rules = libc::syscall(
+            libc::SYS_landlock_create_ruleset,
+            &refused,
+            size_of_val(&refused),
+            0 as libc::c_uint,
+        );
+        anyhow::ensure!(rules >= 0, error("Cannot limit the PDF process"));
+        OwnedFd::from_raw_fd(rules as i32)
+    };
+    for folder in fonts.into_iter().chain(["/usr".into()]) {
+        let mut options = std::fs::OpenOptions::new();
+        let Ok(folder) = options.read(true).custom_flags(libc::O_PATH).open(folder) else {
+            continue;
+        };
+        let rule = PathBeneath {
+            allowed: READ,
+            parent: folder.as_raw_fd(),
+        };
+        // SAFETY: both descriptors are open and the rule has the layout of the kernel.
+        let added = unsafe {
+            libc::syscall(
+                libc::SYS_landlock_add_rule,
+                rules.as_raw_fd(),
+                PATH_BENEATH,
+                &rule,
+                0 as libc::c_uint,
+            )
+        };
+        anyhow::ensure!(added == 0, error("Cannot allow the fonts"));
+    }
+    // SAFETY: the descriptor is open; the process has PR_SET_NO_NEW_PRIVS.
+    let locked = unsafe {
+        libc::syscall(
+            libc::SYS_landlock_restrict_self,
+            rules.as_raw_fd(),
+            0 as libc::c_uint,
+        )
+    };
+    anyhow::ensure!(locked == 0, error("Cannot lock the PDF process"));
+    Ok(())
+}
+
+/// Refuses the calls that lead around the rules for files: other programs of the user do
+/// what they are asked for over a socket, the session bus even starts programs.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn lock_calls() -> anyhow::Result<()> {
+    use libc::{BPF_ABS, BPF_JEQ, BPF_JGE, BPF_JMP, BPF_K, BPF_LD, BPF_RET, BPF_W};
+    const X86_64: u32 = 0xc000_003e;
+    // Calls with this bit are the same ones for programs with 32-bit pointers.
+    const X32: u32 = 0x4000_0000;
+    let refused = [
+        libc::SYS_socket,
+        libc::SYS_io_uring_setup,
+        libc::SYS_execve,
+        libc::SYS_execveat,
+    ];
+    let load = |at: usize| unsafe { libc::BPF_STMT((BPF_LD | BPF_W | BPF_ABS) as u16, at as u32) };
+    let answer = |value: u32| unsafe { libc::BPF_STMT((BPF_RET | BPF_K) as u16, value) };
+    // Jumps over the number of steps after a yes and after a no.
+    let when = |test: u32, value: u32, yes: u8, no: u8| unsafe {
+        libc::BPF_JUMP((BPF_JMP | test | BPF_K) as u16, value, yes, no)
+    };
+    let refuse = answer(libc::SECCOMP_RET_ERRNO | libc::EPERM as u32);
+    let mut filter = vec![
+        load(std::mem::offset_of!(libc::seccomp_data, arch)),
+        when(BPF_JEQ, X86_64, 1, 0),
+        refuse,
+        load(std::mem::offset_of!(libc::seccomp_data, nr)),
+        when(BPF_JGE, X32, 0, 1),
+        refuse,
+    ];
+    for call in refused {
+        filter.extend([when(BPF_JEQ, call as u32, 0, 1), refuse]);
+    }
+    filter.push(answer(libc::SECCOMP_RET_ALLOW));
+    let program = libc::sock_fprog {
+        len: filter.len() as u16,
+        filter: filter.as_mut_ptr(),
+    };
+    // SAFETY: the program and its filter live until the call has copied them.
+    let locked = unsafe {
+        libc::prctl(
+            libc::PR_SET_SECCOMP,
+            libc::SECCOMP_MODE_FILTER as libc::c_ulong,
+            &program,
+        )
+    };
+    anyhow::ensure!(
+        locked == 0,
+        "Cannot lock the PDF process: {}",
+        std::io::Error::last_os_error()
+    );
     Ok(())
 }
 
@@ -183,11 +328,13 @@ mod tests {
         let descriptor = unsafe { libc::dup(file.as_raw_fd()) };
         assert!(descriptor >= 3);
         let descriptor = unsafe { OwnedFd::from_raw_fd(descriptor) };
+        let folder = tempfile::tempdir().unwrap();
         let name = concat!(module_path!(), "::linux_probe_child");
         let mut command = Command::new(std::env::current_exe().unwrap());
         command
             .args(["--exact", name.split_once("::").unwrap().1, "--nocapture"])
             .env("OPEN_TRANSLATE_LIMITS_TEST_CHILD", "1")
+            .env("OPEN_TRANSLATE_LIMITS_TEST_FOLDER", folder.path())
             .env(
                 "OPEN_TRANSLATE_LIMITS_TEST_FD",
                 descriptor.as_raw_fd().to_string(),
@@ -252,6 +399,38 @@ mod tests {
             std::io::Error::last_os_error().raw_os_error(),
             Some(libc::EBADF)
         );
+        let folder = std::env::var_os("OPEN_TRANSLATE_LIMITS_TEST_FOLDER").unwrap();
+        let folder = std::path::PathBuf::from(folder);
+        let own = folder.join("own");
+        std::fs::write(&own, "text").unwrap();
+        lock(None).unwrap();
+        assert!(std::fs::read_dir("/usr/lib").unwrap().next().is_some());
+        let refused = |result: std::io::Result<()>, what: &str| {
+            let kind = result.map_err(|error| error.kind());
+            assert_eq!(kind, Err(std::io::ErrorKind::PermissionDenied), "{what}");
+        };
+        if landlock().is_some() {
+            refused(std::fs::read(&own).map(drop), "read a file");
+            refused(std::fs::write(&own, "other"), "change a file");
+            refused(std::fs::write(folder.join("new"), ""), "write a file");
+            refused(std::fs::remove_file(&own), "delete a file");
+            refused(std::fs::read_dir("/etc").map(drop), "list a folder");
+        }
+        #[cfg(target_arch = "x86_64")]
+        {
+            refused(
+                std::net::UdpSocket::bind("127.0.0.1:0").map(drop),
+                "network",
+            );
+            let bus = std::os::unix::net::UnixStream::connect(folder.join("bus"));
+            refused(bus.map(drop), "socket");
+            refused(Command::new("/bin/true").status().map(drop), "program");
+            // The same call by its number for programs with 32-bit pointers.
+            let x32 = unsafe { libc::syscall(0x4000_0000 | libc::SYS_socket, libc::AF_UNIX, 1, 0) };
+            assert_eq!(x32, -1);
+            let error = std::io::Error::last_os_error();
+            assert_eq!(error.raw_os_error(), Some(libc::EPERM));
+        }
     }
     #[cfg(windows)]
     #[test]

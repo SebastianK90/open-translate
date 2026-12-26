@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Word and PowerPoint: paragraphs in Arabic go from right to left, and a translation from Arabic goes from left to right again. Names, numbers and the period stood in the wrong place of a sentence. Lists, bold text and font sizes follow.
+- Arabic text in the main window, Quick Assist, the history and the share dialog goes from right to left, each paragraph on its own.
+- PDF: a page with Arabic beside another language, such as a contract in two columns, keeps both. The words of the other column came out in the wrong order.
+- PDF: links in Arabic text move with their words, turned Arabic text has its numbers and its period in the right place, and "1)" no longer becomes "1(".
+- Linux: the process that reads PDFs can no longer use the files of the user, the network or other programs. A manipulated PDF that takes it over reaches less. This needs Linux 5.13 or newer; with an older one PDFs work without this protection.
+
 ## 0.1.68 — 2026-12-26
 
 - PDF: Arabic works, as the target and as the source. The letters are joined, and the lines run from right to left and start at the right edge of their column, also in lists and tables. Before, the letters came out unconnected and in the reverse order, and an Arabic PDF was sent to the translator backwards.

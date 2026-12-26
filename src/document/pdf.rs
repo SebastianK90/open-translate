@@ -14,6 +14,8 @@ mod texts;
 mod truetype;
 mod write;
 use super::rtl;
+#[cfg(target_os = "linux")]
+pub use fonts::bundled_fonts;
 pub use fonts::has_east_asian_font;
 
 pub fn library() -> Result<&'static Pdfium> {

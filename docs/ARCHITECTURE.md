@@ -3,7 +3,7 @@
 - `src/core`: configuration, history, shared language targets, session state and placement rules.
 - `src/provider`: official API and experimental web translation/Write providers.
 - `src/ui`: Tauri commands, windows, platform integration and Quick Assist orchestration.
-- `src/document`: local PDF, DOCX and PPTX processing. PDF geometry is planned before page edits; independently positioned cells retain their coordinates.
+- `src/document`: local PDF, DOCX and PPTX processing. PDF geometry is planned before page edits; independently positioned cells retain their coordinates. PDFs are parsed in a separate, limited process (`pdf_worker`): `pdf.rs` drives the steps `page` (reading), `texts` (translating), `write` and `links`. `direction.rs` sets the writing direction in Office files.
 - `src/capture`, `src/clipboard`, `src/hotkey`, `src/replacement`: platform-specific capture, selection, shortcut and replacement behavior.
 - `src/speech`: voice selection and playback orchestration.
 - `frontend`: static HTML, CSS and JavaScript; no framework build pipeline.

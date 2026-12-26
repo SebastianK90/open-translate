@@ -86,8 +86,13 @@ cancellation checks at 50 ms intervals. Workers are killed and reaped on all
 error paths; Linux process groups are also terminated after successful output
 before the direct child's PID can be recycled.
 
-This contains parser crashes and resource exhaustion. It is not a complete
-filesystem/network OS sandbox: the worker still has the current user's OS
-permissions. A native parser compromise is not claimed to be harmless.
+On Linux the subprocess locks itself in before it reads the first byte of the PDF.
+Landlock leaves it only `/usr` and the bundled fonts to read and no file to change, and
+a seccomp filter (x86-64) refuses sockets, `io_uring` and new programs. On a kernel without
+Landlock (before 5.13, or switched off) only the seccomp filter and the limits above apply.
+
+This contains parser crashes and resource exhaustion, and on Linux most of what a
+compromised parser could do with the user's files. On Windows the worker still has the
+current user's OS permissions. A native parser compromise is not claimed to be harmless.
 Linux PDF subprocesses require kernel 5.11+; unsupported process limits fail
 closed. Wine's incomplete Job Object limits are also refused.

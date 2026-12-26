@@ -240,17 +240,20 @@ fn east_asian_fonts(text: &str, bold: bool) -> Vec<(PathBuf, usize)> {
     }
 }
 
+/// The folder of the AppImage with the fonts of the app.
+#[cfg(not(target_os = "windows"))]
+pub fn bundled_fonts() -> Option<PathBuf> {
+    let program = std::env::current_exe().ok()?;
+    let usr = program.parent()?.parent()?;
+    Some(usr.join("share/fonts/truetype/dejavu"))
+}
+
 pub(super) fn font_path(family: &str, bold: bool, italic: bool) -> Result<PathBuf> {
     #[cfg(target_os = "windows")]
     let root = windows_fonts();
     #[cfg(not(target_os = "windows"))]
     let root = {
-        let bundled = std::env::current_exe().ok().and_then(|p| {
-            p.parent()?
-                .parent()
-                .map(|dir| dir.join("share/fonts/truetype/dejavu"))
-        });
-        bundled
+        bundled_fonts()
             .into_iter()
             .chain([
                 PathBuf::from("/usr/share/fonts/truetype/dejavu"),
