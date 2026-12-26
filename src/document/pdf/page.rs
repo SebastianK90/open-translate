@@ -69,12 +69,8 @@ impl Source {
         check: &mut impl FnMut() -> Result<()>,
     ) -> Result<Self> {
         let (styles, mut places) = parts(page, units, check)?;
-        let shown: String = places.iter().map(|p| p.span.text.as_str()).collect();
-        let source_right = rtl::starts_right(&shown);
-        for place in &mut places {
-            place.right = source_right;
-            place.piece.text = rtl::read(&place.piece.text, place.right);
-        }
+        let graphics = Graphics::read(page);
+        find_directions(&mut places, &graphics);
         let reading: Vec<Piece> = places
             .iter()
             .map(|place| match place.right {
@@ -82,7 +78,7 @@ impl Source {
                 false => place.piece.clone(),
             })
             .collect();
-        let groups = groups(page, &places, &reading);
+        let groups = groups(&graphics, &places, &reading);
         Ok(Self {
             styles,
             places,
@@ -134,7 +130,7 @@ impl Source {
     pub(super) fn kept_text(&self, place: &Place) -> String {
         let text = &place.piece.text;
         if !rtl::contains(text) {
-            return place.span.text.clone();
+            return text.clone();
         }
         rtl::Text::new(text, place.right || rtl::starts_right(text)).shown()
     }
@@ -242,44 +238,149 @@ fn parts(
     Ok((styles, places))
 }
 
+/// Graphics that tell how the text beside them belongs together, as [left, bottom, right, top].
+struct Graphics {
+    /// Thin vertical lines are table cell borders: text does not join across them.
+    walls: Vec<[f32; 4]>,
+    /// Small ones can be drawn list bullets.
+    marks: Vec<[f32; 4]>,
+}
+
+impl Graphics {
+    fn read(page: &PdfPage<'_>) -> Self {
+        let mut found = Self {
+            walls: Vec::new(),
+            marks: Vec::new(),
+        };
+        for object in page.objects().iter() {
+            let Ok(bounds) = object.bounds() else {
+                continue;
+            };
+            let rect = bounds.to_rect();
+            let (width, height) = (rect.width().value, rect.height().value);
+            if object.as_path_object().is_some() && width <= 2. && height >= 4. {
+                found.walls.push(sides(rect));
+            }
+            if object.as_text_object().is_none() && width.max(height) <= 20. {
+                found.marks.push(sides(rect));
+            }
+        }
+        found
+    }
+
+    /// The walls as (x, bottom, top) in the direction of reading.
+    fn walls(&self, right: bool) -> Vec<(f32, f32, f32)> {
+        let walls = self.walls.iter().map(|wall| turned(right, *wall));
+        walls
+            .map(|[left, bottom, end, top]| ((left + end) / 2., bottom, top))
+            .collect()
+    }
+}
+
+/// Finds out whether each line is written from right to left, and puts Arabic text into the
+/// order of reading. A page can have both kinds, such as a
+/// contract with an English and an Arabic column.
+fn find_directions(places: &mut [Place], graphics: &Graphics) {
+    if !places.iter().any(|place| rtl::contains(&place.piece.text)) {
+        return;
+    }
+    let shown: String = places.iter().map(|p| p.piece.text.as_str()).collect();
+    let page = rtl::starts_right(&shown);
+    let own: Vec<usize> = (0..places.len())
+        .filter(|&i| places[i].horizontal)
+        .collect();
+    let pieces: Vec<Piece> = own.iter().map(|&i| places[i].piece.clone()).collect();
+    let lines = paragraphs::lines(&pieces, &graphics.walls(false));
+    let directions = line_directions(&pieces, &lines, page);
+    for place in places.iter_mut() {
+        place.right = page;
+    }
+    for (line, right) in lines.iter().zip(directions) {
+        for &i in line {
+            places[own[i]].right = right;
+        }
+    }
+    for place in places {
+        let text = &mut place.piece.text;
+        *text = match rtl::contains(text) {
+            true => rtl::read(text, place.right),
+            // The paragraph does this for text with Arabic letters.
+            false => rtl::paired(text),
+        };
+    }
+}
+
+/// A line with letters of one kind has their direction, unless it is in the middle of text
+/// of the other kind: names in Latin letters can fill a line of an Arabic paragraph. Any
+/// other line has that of most letters in it and in the lines above and below.
+fn line_directions(pieces: &[Piece], lines: &[Vec<usize>], page: bool) -> Vec<bool> {
+    struct Line {
+        left: f32,
+        right: f32,
+        y: f32,
+        size: f32,
+        text: String,
+    }
+    let lines: Vec<Line> = lines
+        .iter()
+        .map(|line| {
+            let parts = line.iter().map(|&i| &pieces[i]);
+            Line {
+                left: parts.clone().map(|p| p.x).fold(f32::MAX, f32::min),
+                right: parts.clone().map(|p| p.right).fold(f32::MIN, f32::max),
+                y: pieces[line[0]].y,
+                size: parts.clone().map(|p| p.size).fold(0., f32::max),
+                text: parts.map(|p| p.text.as_str()).collect(),
+            }
+        })
+        .collect();
+    let kind = |text: &str| {
+        let letters = text.chars().any(char::is_alphabetic);
+        letters.then(|| rtl::starts_right(text))
+    };
+    // The closest line above (1) or below (-1) with letters.
+    let next = |line: &Line, side: f32| {
+        lines
+            .iter()
+            .filter(|other| {
+                let away = (other.y - line.y) * side;
+                away > 0.4 * line.size
+                    && away <= 2.5 * line.size
+                    && other.left < line.right
+                    && line.left < other.right
+                    && kind(&other.text).is_some()
+            })
+            .min_by(|a, b| (a.y - line.y).abs().total_cmp(&(b.y - line.y).abs()))
+    };
+    lines
+        .iter()
+        .map(|line| {
+            let own = kind(&line.text);
+            let (above, below) = (next(line, 1.), next(line, -1.));
+            let mixed = rtl::contains(&line.text) && own == Some(false)
+                || own == Some(true) && line.text.chars().any(|c| c.is_ascii_alphabetic());
+            if let Some(own) = own.filter(|_| !mixed) {
+                let other = |line: Option<&Line>| line.is_some_and(|l| kind(&l.text) == Some(!own));
+                return own != (other(above) && other(below));
+            }
+            let around = [above, Some(line), below].into_iter().flatten();
+            let text: String = around.map(|line| line.text.as_str()).collect();
+            kind(&text).unwrap_or(page)
+        })
+        .collect()
+}
+
 /// Horizontal text is translated paragraph by paragraph: a sentence split by links, bold
 /// words or font fallbacks is one text for the translator. Turned text stays as it is.
-fn groups(page: &PdfPage<'_>, places: &[Place], reading: &[Piece]) -> Vec<Paragraph> {
-    // Thin vertical lines are table cell borders: text does not join across them.
-    let walls: Vec<[f32; 4]> = page
-        .objects()
-        .iter()
-        .filter(|object| object.as_path_object().is_some())
-        .filter_map(|object| object.bounds().ok())
-        .map(|b| b.to_rect())
-        .filter(|r| r.width().value <= 2. && r.height().value >= 4.)
-        .map(sides)
-        .collect();
-    // Small graphics can be drawn list bullets.
-    let marks: Vec<[f32; 4]> = page
-        .objects()
-        .iter()
-        .filter(|object| object.as_text_object().is_none())
-        .filter_map(|object| object.bounds().ok())
-        .map(|b| b.to_rect())
-        .filter(|r| r.width().value.max(r.height().value) <= 20.)
-        .map(sides)
-        .collect();
+fn groups(graphics: &Graphics, places: &[Place], reading: &[Piece]) -> Vec<Paragraph> {
     let mut groups = Vec::new();
     for right in [false, true] {
         let own: Vec<usize> = (0..places.len())
             .filter(|&i| places[i].horizontal && places[i].right == right)
             .collect();
         let pieces: Vec<_> = own.iter().map(|&i| reading[i].clone()).collect();
-        let walls: Vec<_> = walls
-            .iter()
-            .map(|wall| {
-                let [left, bottom, end, top] = turned(right, *wall);
-                ((left + end) / 2., bottom, top)
-            })
-            .collect();
-        let marks: Vec<_> = marks.iter().map(|mark| turned(right, *mark)).collect();
-        let found = paragraphs::paragraphs(&pieces, &walls, &marks);
+        let marks: Vec<_> = graphics.marks.iter().map(|m| turned(right, *m)).collect();
+        let found = paragraphs::paragraphs(&pieces, &graphics.walls(right), &marks);
         groups.extend(found.into_iter().map(|paragraph| -> Paragraph {
             let lines = paragraph.into_iter();
             lines

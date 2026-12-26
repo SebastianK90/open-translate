@@ -82,15 +82,10 @@ fn walled(walls: &[(f32, f32, f32)], end: &Piece, p: &Piece) -> bool {
     })
 }
 
-/// `walls` are thin vertical lines as (x, bottom, top): text never joins across one.
-/// `marks` are small graphics as [left, bottom, right, top], such as drawn list bullets.
-pub(super) fn paragraphs(
-    pieces: &[Piece],
-    walls: &[(f32, f32, f32)],
-    marks: &[[f32; 4]],
-) -> Vec<Paragraph> {
-    // Same baseline and a small gap: one line. Columns, table cells and side boxes stay
-    // apart; the limit matches the one that splits text objects into spans.
+/// The lines of a page, before bullets are split off. Same baseline and a small gap: one line.
+/// Columns, table cells and side boxes stay apart; the limit matches the one that splits text
+/// objects into spans.
+pub(super) fn lines(pieces: &[Piece], walls: &[(f32, f32, f32)]) -> Vec<Vec<usize>> {
     let lines: Vec<Vec<usize>> = chain(
         (0..pieces.len()).collect(),
         |&i| &pieces[i],
@@ -101,9 +96,19 @@ pub(super) fn paragraphs(
             gap > -0.5 * big && gap < 0.9 * big && !walled(walls, end, p)
         },
     );
+    join_justified(pieces, lines, walls)
+}
+
+/// `walls` are thin vertical lines as (x, bottom, top): text never joins across one.
+/// `marks` are small graphics as [left, bottom, right, top], such as drawn list bullets.
+pub(super) fn paragraphs(
+    pieces: &[Piece],
+    walls: &[(f32, f32, f32)],
+    marks: &[[f32; 4]],
+) -> Vec<Paragraph> {
     // A list bullet in front of its text stays as it is: bullet and item text each
     // start a paragraph of their own.
-    let mut lines: Vec<Vec<usize>> = join_justified(pieces, lines, walls)
+    let mut lines: Vec<Vec<usize>> = lines(pieces, walls)
         .into_iter()
         .flat_map(|mut line| {
             let bullet =
@@ -327,7 +332,10 @@ pub(super) fn text(pieces: &[Piece], paragraph: &Paragraph) -> String {
         }
         text.push_str(&next);
     }
-    super::rtl::paired(text)
+    match super::rtl::contains(&text) {
+        true => super::rtl::paired(&text),
+        false => text,
+    }
 }
 
 /// The room of each line: its own width, so lines beside a picture stay short. The last

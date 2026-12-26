@@ -12,9 +12,13 @@ pub(super) struct Span {
     pub available: f32,
 }
 
-pub(super) fn spans(object: &PdfPageTextObject<'_>, page: &PdfPageText<'_>) -> Result<Vec<Span>> {
+fn spans(
+    object: &PdfPageTextObject<'_>,
+    page: &PdfPageText<'_>,
+    arabic: bool,
+) -> Result<Vec<Span>> {
     let chars = page.chars_for_object(object)?;
-    build_spans(object, chars.iter().map(Ok))
+    build_spans(object, chars.iter().map(Ok), arabic)
 }
 
 fn matrix_key(matrix: PdfMatrix) -> [u32; 6] {
@@ -101,6 +105,9 @@ pub(super) fn plan_page(
         }
         runs.push(vec![index]);
     }
+    let arabic = all
+        .iter()
+        .any(|c| c.unicode_char().is_some_and(super::rtl::from_right));
     let wanted: HashSet<usize> = runs.iter().flatten().copied().collect();
     let mut grouped: HashMap<usize, Vec<usize>> = HashMap::new();
     for (n, character) in all.iter().enumerate() {
@@ -132,12 +139,12 @@ pub(super) fn plan_page(
                 .iter()
                 .flat_map(|index| grouped.remove(index).unwrap_or_default())
                 .collect();
-            build_spans(object, selected.into_iter().map(|i| all.get(i)))?
+            build_spans(object, selected.into_iter().map(|i| all.get(i)), arabic)?
         } else {
             // Overlapping objects may share a matrix; use exact ownership there.
             *work = work.saturating_add(all.len());
             ensure!(*work <= 20_000_000, "Document too large.");
-            spans(object, &text)?
+            spans(object, &text, arabic)?
         };
         if !spans.is_empty() {
             result.push(Unit { members, spans });
@@ -146,7 +153,8 @@ pub(super) fn plan_page(
     Ok(result)
 }
 
-struct Placed {
+#[derive(Clone, Copy)]
+pub(super) struct Placed {
     c: char,
     x: f32,
     y: f32,
@@ -172,11 +180,46 @@ fn left_to_right(characters: Vec<Placed>, size: f32) -> Vec<Placed> {
     out
 }
 
+/// All characters of a page with their places on it.
+pub(super) fn characters(page: &PdfPageText<'_>) -> Vec<Placed> {
+    let place = |character: PdfPageTextChar<'_>| {
+        let c = character.unicode_char().filter(|c| !c.is_control())?;
+        Some(Placed {
+            c,
+            x: character.origin_x().ok()?.value,
+            y: character.origin_y().ok()?.value,
+            right: character.loose_bounds().ok()?.right().value,
+        })
+    };
+    page.chars().iter().filter_map(place).collect()
+}
+
+/// Arabic text in an area, in the order of reading. PDFium mixes up its words when each
+/// letter is an object of its own.
+pub(super) fn arabic_inside(characters: &[Placed], [left, bottom, right, top]: [f32; 4]) -> String {
+    let inside = characters.iter().filter(|p| {
+        let middle = (p.x + p.right) / 2.;
+        (left..right).contains(&middle) && (bottom..top).contains(&p.y)
+    });
+    let size = top - bottom;
+    let mut shown = String::new();
+    let mut end = f32::MAX;
+    for p in left_to_right(inside.copied().collect(), size) {
+        if p.x - end > 0.18 * size && !shown.ends_with(' ') {
+            shown.push(' ');
+        }
+        shown.push(p.c);
+        end = p.right;
+    }
+    super::rtl::read(&shown, true)
+}
+
 /// No spans means the text cannot be edited safely (zero-size text, glyphs without
 /// Unicode such as icon fonts, control characters); the caller leaves it unchanged.
 fn build_spans<'a>(
     object: &PdfPageTextObject<'_>,
     chars: impl Iterator<Item = std::result::Result<PdfPageTextChar<'a>, PdfiumError>>,
+    arabic: bool,
 ) -> Result<Vec<Span>> {
     let matrix = object.matrix()?;
     if !(matrix.determinant().is_finite() && matrix.determinant().abs() > 0.000001) {
@@ -220,7 +263,8 @@ fn build_spans<'a>(
         );
         placed.push(Placed { c, x, y, right });
     }
-    if placed.iter().any(|p| super::rtl::from_right(p.c)) {
+    // PDFium also changes the order of Latin words that have Arabic ones beside them.
+    if arabic {
         placed = left_to_right(placed, size);
     }
     let mut result: Vec<Span> = Vec::new();

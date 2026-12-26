@@ -49,7 +49,9 @@ fn forms(letter: char) -> Option<(u32, u32)> {
 /// The plain letters of a character that a PDF has: none for a vowel mark, two for the sign
 /// "lam and alef".
 pub(super) fn letters(c: char) -> Vec<char> {
-    if bidi_class(c) == BidiClass::NSM {
+    let mark = matches!(c, '\u{591}'..='\u{5c7}' | '\u{610}'..='\u{61a}' | '\u{64b}'..='\u{65f}'
+        | '\u{670}' | '\u{6d6}'..='\u{6ed}');
+    if mark && bidi_class(c) == BidiClass::NSM {
         return Vec::new();
     }
     let code = c as u32;
@@ -86,23 +88,29 @@ pub(super) fn read(shown: &str, right: bool) -> String {
     order.into_iter().map(|n| characters[n].1).collect()
 }
 
-/// PDFs name the brackets in Arabic text by their look or by their meaning. So each second
-/// one closes.
-pub(super) fn paired(mut text: String) -> String {
+/// PDFs name the brackets on a page with Arabic text by their look or by their meaning. So the letters
+/// beside a bracket tell whether it opens or closes, and if they do not, the one before it.
+pub(super) fn paired(text: &str) -> String {
+    let mut characters: Vec<char> = text.chars().collect();
     for (open, close) in [('(', ')'), ('[', ']'), ('«', '»')] {
-        if contains(&text) && text.matches([open, close]).count() % 2 == 0 {
-            let mut inside = false;
-            let pair = |c: char| {
-                if c != open && c != close {
-                    return c;
-                }
-                inside = !inside;
-                if inside { open } else { close }
+        let mut inside = false;
+        for n in 0..characters.len() {
+            if ![open, close].contains(&characters[n]) {
+                continue;
+            }
+            let word = |n: Option<usize>| {
+                n.and_then(|n| characters.get(n))
+                    .is_some_and(|c| c.is_alphanumeric())
             };
-            text = text.chars().map(pair).collect();
+            inside = match (word(n.checked_sub(1)), word(Some(n + 1))) {
+                (false, true) => true,
+                (true, false) => false,
+                _ => !inside,
+            };
+            characters[n] = if inside { open } else { close };
         }
     }
-    text
+    characters.into_iter().collect()
 }
 
 /// The characters to write, in reading order, each with its place in the text. Vowel marks
@@ -262,9 +270,14 @@ mod tests {
             assert_eq!(read(&plain.collect::<String>(), true), text);
         }
         assert!(letters('\u{64e}').is_empty());
-        assert_eq!(paired("ا )ب( ج 1) د".into()), "ا )ب( ج 1) د");
-        assert_eq!(paired("ا )ب( [ج[ د".into()), "ا (ب) [ج] د");
-        assert_eq!(paired("a) b)".into()), "a) b)");
+        assert_eq!(paired("ا )ب( ج 1) د"), "ا (ب) ج 1) د");
+        assert_eq!(paired("ا )ب( [ج[ د"), "ا (ب) [ج] د");
+        assert_eq!(paired("a) b)"), "a) b)");
+        // The numbers of a list close, however many there are.
+        assert_eq!(paired("ا 1) ب 2) ج"), "ا 1) ب 2) ج");
+        assert_eq!(paired("ا 1( ب، و )3( ج"), "ا 1) ب، و (3) ج");
+        assert_eq!(paired("ا[12[]13[ )25%( ب"), "ا[12][13] (25%) ب");
+        assert_eq!(paired("ا ))ب( ج( د"), "ا ((ب) ج) د");
     }
 
     #[test]

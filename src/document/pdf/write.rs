@@ -15,6 +15,8 @@ use std::ops::Range;
 /// Where paragraphs go that are now written in the other direction: to the other edge of
 /// their column, with their bullet in front.
 pub(super) struct Turned {
+    /// Per group, whether its translation is written from right to left.
+    right: Vec<bool>,
     /// Per group; `None` for one that keeps its direction.
     fields: Vec<Option<Vec<Field>>>,
     /// How far the text of a bullet has moved.
@@ -29,10 +31,6 @@ impl Turned {
         translated: &Translated,
         check: &mut impl FnMut() -> Result<()>,
     ) -> Result<Self> {
-        let mut out = Self {
-            fields: vec![None; source.groups.len()],
-            moved: HashMap::new(),
-        };
         let texts: String = translated
             .texts
             .iter()
@@ -40,6 +38,15 @@ impl Turned {
             .map(String::as_str)
             .collect();
         let mostly_right = rtl::starts_right(&texts);
+        let right = translated.texts.iter().map(|text| {
+            let text = text.as_ref().filter(|text| rtl::contains(text));
+            text.is_some_and(|text| mostly_right || rtl::starts_right(text))
+        });
+        let mut out = Self {
+            right: right.collect(),
+            fields: vec![None; source.groups.len()],
+            moved: HashMap::new(),
+        };
         if !rtl::contains(&texts) && !source.places.iter().any(|place| place.right) {
             return Ok(out);
         }
@@ -62,11 +69,7 @@ impl Turned {
             let edge = lines.iter().map(|line| line[1]).fold(f32::MIN, f32::max);
             for g in level {
                 check()?;
-                let Some(text) = &translated.texts[g] else {
-                    continue;
-                };
-                let right = rtl::contains(text) && (mostly_right || rtl::starts_right(text));
-                if right == source_right {
+                if translated.texts[g].is_none() || out.right[g] == source_right {
                     continue;
                 }
                 let own: Vec<_> = boxes(g).collect();
@@ -323,7 +326,7 @@ impl<'a, 'd> Writer<'a, 'd> {
         let (source, g) = (self.source, paragraph.g);
         let (first, fields) = (source.first(g), &self.turned.fields[g]);
         let turned = fields.is_some();
-        let text = rtl::Text::new(paragraph.text, turned != first.right);
+        let text = rtl::Text::new(paragraph.text, self.turned.right[g]);
         let tokens = paragraphs::tokens(paragraph.text, &paragraph.ranges);
         let (width, space) = self.widths(&paragraph, &tokens);
         let mut fields = fields.clone().unwrap_or_else(|| {
@@ -407,8 +410,8 @@ impl<'a, 'd> Writer<'a, 'd> {
     fn single(&mut self, paragraph: Paragraph<'a>) -> Result<Vec<PdfPageTextObject<'d>>> {
         let (place, main) = (self.source.first(paragraph.g), paragraph.main);
         // Turned text only gets its letters and their order.
-        let shown =
-            rtl::contains(paragraph.text).then(|| rtl::Text::new(paragraph.text, false).shown());
+        let shown = rtl::contains(paragraph.text)
+            .then(|| rtl::Text::new(paragraph.text, self.turned.right[paragraph.g]).shown());
         let text = shown.as_deref().unwrap_or(paragraph.text);
         let origin = (place.piece.x, place.piece.y);
         let made = self.make(main, text, true, origin, Room::Width(place.span.available))?;

@@ -1,6 +1,7 @@
 //! Clickable link areas and the thin lines below them. Both are separate from the text, so
 //! they have to move to the words of the translation.
 use super::{
+    layout::{self, Placed},
     page::{Source, sides},
     paragraphs::Spot,
     texts::Translated,
@@ -42,6 +43,11 @@ pub(super) fn read(
 ) -> Result<Vec<Link>> {
     let thin = thin_lines(page);
     let page_text = page.text()?;
+    let arabic = source.places.iter().any(|place| place.right);
+    let characters = match arabic {
+        true => layout::characters(&page_text),
+        false => Vec::new(),
+    };
     let mut links = Vec::new();
     for (index, annotation) in page.annotations().iter().enumerate() {
         check()?;
@@ -53,7 +59,7 @@ pub(super) fn read(
         };
         let area = sides(rect);
         let uri = || link.link().ok()?.action()?.as_uri_action()?.uri().ok();
-        if let Some(mut link) = link_at(area, source, &page_text, &thin) {
+        if let Some(mut link) = link_at(area, source, (&page_text, &characters), &thin) {
             link.annotations.push(index);
             link.uri = uri();
             links.push(link);
@@ -90,7 +96,7 @@ fn thin_lines(page: &PdfPage<'_>) -> Vec<([f32; 4], PdfColor)> {
 fn link_at(
     [left, bottom, right, top]: [f32; 4],
     source: &Source,
-    page_text: &PdfPageText<'_>,
+    (page_text, characters): (&PdfPageText<'_>, &[Placed]),
     thin: &[([f32; 4], PdfColor)],
 ) -> Option<Link> {
     let (group, line, baseline) = source.groups.iter().enumerate().find_map(|(g, group)| {
@@ -104,9 +110,14 @@ fn link_at(
             Some((g, l, place.y))
         })
     })?;
+    let lines = &source.groups[group];
+    let start = &source.places[lines[line][0]];
     // The middle of the area: neighbors above, below and beside stay out.
     let inset = (top - bottom) / 4.;
     let inside = |left: f32, right: f32| {
+        if start.right {
+            return layout::arabic_inside(characters, [left, bottom, right, top]);
+        }
         page_text.inside_rect(PdfRect::new(
             PdfPoints::new(bottom + inset),
             PdfPoints::new(left),
@@ -120,10 +131,8 @@ fn link_at(
         return None;
     }
     // Before the link are the lines above and the text in front of it in its line.
-    let lines = &source.groups[group];
     let above = lines[..line].iter().flatten();
     let mut before: Vec<String> = above.map(|&i| source.reading[i].text.clone()).collect();
-    let start = &source.places[lines[line][0]];
     before.push(match start.right {
         true => inside(right + 0.5, start.piece.right + 1.),
         false => inside(start.piece.x - 1., left - 0.5),

@@ -913,6 +913,152 @@ mod tests {
         Ok(())
     }
 
+    /// Writes a line as browsers do, one object per character, and returns its left edge.
+    /// `end` is the right edge of a line in Arabic.
+    fn arabic_line(
+        page: &mut PdfPage<'_>,
+        font: PdfFontToken,
+        widths: &truetype::Widths,
+        text: &str,
+        (end, y): (f32, f32),
+    ) -> Result<f32> {
+        let shown = rtl::Text::new(text, true).shown();
+        let width = |c: char| 12. * widths[&c];
+        let left = end - shown.chars().map(width).sum::<f32>();
+        let mut x = left;
+        for c in shown.chars() {
+            if c != ' ' {
+                page.objects_mut().create_text_object(
+                    PdfPoints::new(x),
+                    PdfPoints::new(y),
+                    c,
+                    font,
+                    PdfPoints::new(12.),
+                )?;
+            }
+            x += width(c);
+        }
+        Ok(left)
+    }
+
+    #[test]
+    #[ignore = "Requires embedded PDFium and replacement system fonts"]
+    fn both_columns_of_a_bilingual_page_stay_whole() -> Result<()> {
+        let path = font_path("Arial", false, false)?;
+        let widths = truetype::widths(truetype::Font(&std::fs::read(&path)?, 0)).unwrap();
+        let mut doc = library()?.create_new_pdf()?;
+        let font = doc.fonts_mut().load_true_type_from_file(&path, true)?;
+        let mut page = doc.pages_mut().create_page_at_end(PdfPagePaperSize::a4())?;
+        let english = [
+            "The contract starts on the first",
+            "of May and ends after one",
+            "year. Either side may end it",
+            "earlier with notice.",
+        ];
+        let arabic = [
+            "يبدأ العقد في اليوم الأول من شهر مايو",
+            "وينتهي بعد سنة واحدة (Berlin Mitte) من",
+            "تاريخ التوقيع. ويجوز لأي من الطرفين إنهاء",
+            "العقد قبل ذلك بإشعار خطي إلى الطرف الآخر",
+        ];
+        for (n, (english, arabic)) in english.iter().zip(arabic).enumerate() {
+            let y = 700. - 15. * n as f32;
+            page.objects_mut().create_text_object(
+                PdfPoints::new(40.),
+                PdfPoints::new(y),
+                english,
+                font,
+                PdfPoints::new(12.),
+            )?;
+            arabic_line(&mut page, font, &widths, arabic, (550., y))?;
+        }
+        drop(page);
+        let mut calls = Vec::new();
+        translate(doc.save_to_bytes()?, |text| {
+            calls.push(text.split_whitespace().collect::<Vec<_>>().join(" "));
+            Ok("Ein Text".into())
+        })?;
+        assert_eq!(calls, [english.join(" "), arabic.join(" ")]);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "Requires embedded PDFium and replacement system fonts"]
+    fn links_in_arabic_follow_their_words() -> Result<()> {
+        let path = font_path("Arial", false, false)?;
+        let widths = truetype::widths(truetype::Font(&std::fs::read(&path)?, 0)).unwrap();
+        let pdfium = library()?;
+        let mut doc = pdfium.create_new_pdf()?;
+        let font = doc.fonts_mut().load_true_type_from_file(&path, true)?;
+        let mut page = doc.pages_mut().create_page_at_end(PdfPagePaperSize::a4())?;
+        // The words of the link are in the middle of the line.
+        let (before, link, after) = ("ألمانيا عضو في ", "الاتحاد الأوروبي", " منذ عام 1957.");
+        let line = [before, link, after].concat();
+        let left = arabic_line(&mut page, font, &widths, &line, (550., 700.))?;
+        let width = |text: &str| -> f32 {
+            let shown = rtl::written(text);
+            shown.chars().map(|c| 12. * widths[&c]).sum()
+        };
+        let end = 550. - width(before);
+        let area = |left: f32, right: f32| {
+            PdfRect::new(
+                PdfPoints::new(697.),
+                PdfPoints::new(left),
+                PdfPoints::new(711.),
+                PdfPoints::new(right),
+            )
+        };
+        assert!(left < end - width(link));
+        page.annotations_mut()
+            .create_link_annotation("https://example.org/eu")?
+            .set_bounds(area(end - width(link), end))?;
+        drop(page);
+        let mut calls = Vec::new();
+        let output = translate(doc.save_to_bytes()?, |text| {
+            calls.push(text.to_owned());
+            Ok(match text == link {
+                true => "Europäische Union".into(),
+                false => "Seit 1957 gehört Deutschland zur Europäische Union.".into(),
+            })
+        })?;
+        assert_eq!(calls, [&line, link]);
+        let read = pdfium.load_pdf_from_byte_vec(output, None)?;
+        let page = read.pages().get(0)?;
+        let bounds = page.annotations().get(0)?.bounds()?;
+        let inside = page
+            .text()?
+            .inside_rect(area(bounds.left().value + 0.5, bounds.right().value - 0.5));
+        let words: Vec<_> = inside.split_whitespace().collect();
+        assert_eq!(words, ["Europäische", "Union"]);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "Requires embedded PDFium and replacement system fonts"]
+    fn turned_arabic_text_reads_from_right_to_left() -> Result<()> {
+        let pdfium = library()?;
+        let mut doc = pdfium.create_new_pdf()?;
+        let font = doc.fonts_mut().helvetica();
+        let mut page = doc.pages_mut().create_page_at_end(PdfPagePaperSize::a4())?;
+        let mut object = PdfPageTextObject::new(&doc, "Sales 2024.", font, PdfPoints::new(12.))?;
+        object.rotate_counter_clockwise_degrees(90.)?;
+        object.translate(PdfPoints::new(100.), PdfPoints::new(300.))?;
+        page.objects_mut().add_text_object(object)?;
+        drop(page);
+        let output = translate(doc.save_to_bytes()?, |_| Ok("المبيعات 2024.".into()))?;
+        let read = pdfium.load_pdf_from_byte_vec(output, None)?;
+        let page = read.pages().get(0)?;
+        let text = page.text()?;
+        let place = |c| {
+            let chars = text.chars();
+            let found = chars.iter().find(|a| a.unicode_char() == Some(c));
+            found.unwrap().origin_y().map(|y| y.value)
+        };
+        // The line runs upwards: the first word is at its upper end and the period below.
+        assert!(place('م')? > place('2')? && place('2')? > place('.')?);
+        Ok(())
+    }
+
     #[test]
     #[ignore = "Requires embedded PDFium and replacement system fonts"]
     fn bold_words_keep_their_font_in_translated_paragraphs() -> Result<()> {
