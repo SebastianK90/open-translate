@@ -27,9 +27,7 @@ while ($null -ne ($line = $commands.ReadLine())) {
         $dialog = Windows | ForEach-Object { $_; Find $_ Children ClassNameProperty '#32770' } | Where-Object { $_.Current.ClassName -eq '#32770' } | Select-Object -First 1
         if ($null -eq $dialog) { $false; break }
         $name = Find $dialog Descendants AutomationIdProperty '1001' | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Edit' } | Select-Object -First 1
-        $suggested = $name.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-        $file = Join-Path $argument (Split-Path $suggested.Current.Value -Leaf)
-        $suggested.SetValue($file)
+        $name.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($argument)
         (Find $dialog Children AutomationIdProperty '1')[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         $true
       }

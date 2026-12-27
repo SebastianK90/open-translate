@@ -131,12 +131,12 @@ try{
   console.log('A document is translated.');
 
   await click('#document-save');
-  // The stand-in of Linux saves at once.
-  if(windows)await wait('the dialog for saving',()=>desktop(`save ${saved}`));
+  // Windows hides extensions, so the name is typed without one. The stand-in of Linux saves at once.
+  if(windows)await wait('the dialog for saving',()=>desktop(`save ${path.join(saved,'Vertrag.pdf')}`));
   await wait('the message about the saved document',async()=>/gespeichert/.test(await message()));
-  const [name,...others]=fs.readdirSync(saved).filter(name=>name.endsWith('.pdf'));
+  const name=windows?'Vertrag.pdf':'pdf-positioned-cells_EN.pdf';
+  assert.deepEqual(fs.readdirSync(saved).filter(name=>name!=='Screenshot.png'),[name]);
   const [original,pdf]=[fixture('pdf-positioned-cells.pdf'),path.join(saved,name)].map(file=>fs.readFileSync(file));
-  assert.deepEqual(others,[]);
   assert(pdf.subarray(0,5).equals(original.subarray(0,5))&&!pdf.equals(original));
   console.log(`The document is saved as ${name}.`);
 

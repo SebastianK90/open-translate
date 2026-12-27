@@ -28,10 +28,11 @@ export DBUS_SESSION_BUS_ADDRESS="unix:path=$work/bus" XDG_RUNTIME_DIR="$work/run
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --nofork --nopidfile &
 # WebKitWebDriver starts this and tells it in the environment where it listens. The bus only
-# talks to its own user, so the one in the container has the same number.
+# talks to its own user, so the one in the container has the same number, and Docker's AppArmor
+# profile would keep the app away from it.
 cat > "$work/app" <<EOF
 #!/bin/sh
-exec docker run --rm --init --name "$name" --network host --ipc host \\
+exec docker run --rm --init --name "$name" --network host --ipc host --security-opt apparmor=unconfined \\
   --add-host oneshot-free.www.deepl.com:127.0.0.1 \\
   --env DISPLAY --env WAYLAND_DISPLAY --env XDG_RUNTIME_DIR --env DBUS_SESSION_BUS_ADDRESS \\
   --env WEBKIT_INSPECTOR_SERVER --env TAURI_WEBVIEW_AUTOMATION=true \\
