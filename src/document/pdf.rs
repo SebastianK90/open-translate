@@ -10,6 +10,8 @@ mod layout;
 mod links;
 mod page;
 mod paragraphs;
+#[cfg(all(test, target_os = "linux"))]
+mod pictures;
 mod texts;
 mod truetype;
 mod write;

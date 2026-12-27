@@ -29,6 +29,7 @@
 # Documents, recordings and captures belong in local test/output directories.
 *.pdf
 !/tests/fixtures/*.pdf
+!/tests/fixtures/pdf/*.pdf
 *.docx
 *.pptx
 *.xlsx
