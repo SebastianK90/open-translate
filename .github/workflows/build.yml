@@ -207,7 +207,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
       - run: |
           sudo apt-get update
-          sudo apt-get install -y webkit2gtk-driver xvfb
+          sudo apt-get install -y webkit2gtk-driver python3-gi xvfb openbox xdotool xclip sway wl-clipboard
           sudo sysctl net.ipv4.ip_unprivileged_port_start=443
       - name: Use the app as a user does
         run: bash scripts/packaged-app-check.sh package/*.AppImage '${{ matrix.image }}'
