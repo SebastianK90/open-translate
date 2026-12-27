@@ -585,6 +585,14 @@ fn choose_download(
         crate::core::native_text::NativeText::AllFiles,
     );
     let filter: Vec<u16> = format!("{all_files}\0*.*\0\0").encode_utf16().collect();
+    // Windows hides extensions, so people type a name without one. It gets that of the document.
+    let extension: Vec<u16> = destination
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .encode_utf16()
+        .chain([0])
+        .collect();
     let mut dialog: OPENFILENAMEW = unsafe { std::mem::zeroed() };
     dialog.hwndOwner = owner
         .hwnd()
@@ -594,6 +602,7 @@ fn choose_download(
     dialog.lpstrFile = filename.as_mut_ptr();
     dialog.nMaxFile = filename.len() as u32;
     dialog.lpstrFilter = filter.as_ptr();
+    dialog.lpstrDefExt = extension.as_ptr();
     dialog.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST;
     if unsafe { GetSaveFileNameW(&mut dialog) } == 0 {
         return false;

@@ -22,18 +22,25 @@ pub(super) fn watch_tray(
 ) {
     let ready = Rc::new(Cell::new(Some(ready)));
     let settled = ready.clone();
-    gtk::gio::bus_watch_name(
-        gtk::gio::BusType::Session,
-        "org.kde.StatusNotifierWatcher",
-        gtk::gio::BusNameWatcherFlags::NONE,
-        move |_, _, _| {
-            NO_TRAY.store(false, Ordering::Relaxed);
-            if let Some(ready) = settled.take() {
-                ready();
-            }
-        },
-        |_, _| NO_TRAY.store(true, Ordering::Relaxed),
-    );
+    // Without a session bus there is no tray either. `bus_watch_name` would panic then.
+    let bus = gtk::gio::bus_get_sync(gtk::gio::BusType::Session, None::<&gtk::gio::Cancellable>);
+    match bus {
+        Ok(bus) => {
+            gtk::gio::bus_watch_name_on_connection(
+                &bus,
+                "org.kde.StatusNotifierWatcher",
+                gtk::gio::BusNameWatcherFlags::NONE,
+                move |_, _, _| {
+                    NO_TRAY.store(false, Ordering::Relaxed);
+                    if let Some(ready) = settled.take() {
+                        ready();
+                    }
+                },
+                |_, _| NO_TRAY.store(true, Ordering::Relaxed),
+            );
+        }
+        Err(_) => NO_TRAY.store(true, Ordering::Relaxed),
+    }
     // At login, the tray service can start after this app.
     let app = app.clone();
     let wait = if start_in_tray { 5 } else { 1 };

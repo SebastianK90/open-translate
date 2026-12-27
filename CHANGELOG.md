@@ -3,6 +3,10 @@
 ## Unreleased
 
 - PDF: the two columns of an article stay apart when they stand close together, as in most papers written with LaTeX. Sentences of both columns were mixed up in the translation.
+- PDF: raised and lowered numbers stay what they are. 10⁶ became 106, H₂O became H2O, and the number of a footnote stood like a normal one behind its sentence.
+- PDF: a line of justified text with very wide gaps is one sentence again. Single words of it were translated on their own.
+- Windows: a document saved under a name without an extension gets the one of its format. Windows hides extensions, so the file could not be opened then.
+- Linux: the app starts without a D-Bus session bus. It crashed there.
 
 ## 0.1.69 — 2026-12-26
 
