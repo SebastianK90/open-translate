@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.70 — 2026-12-27
 
 - PDF: the two columns of an article stay apart when they stand close together, as in most papers written with LaTeX. Sentences of both columns were mixed up in the translation.
 - PDF: raised and lowered numbers stay what they are. 10⁶ became 106, H₂O became H2O, and the number of a footnote stood like a normal one behind its sentence.
