@@ -93,7 +93,9 @@ pub(super) fn lines(pieces: &[Piece], walls: &[(f32, f32, f32)]) -> Vec<Vec<usiz
         same_line,
         |end, p, big| {
             let gap = p.x - end.right;
-            gap > -0.5 * big && gap < 0.9 * big && !walled(walls, end, p)
+            // A big heading does not reach further to the text in the column beside it.
+            let small = end.size.min(p.size);
+            gap > -0.5 * big && gap < 0.9 * small && !walled(walls, end, p)
         },
     );
     join_justified(pieces, lines, walls)
@@ -272,12 +274,42 @@ fn item_starts(
 
 /// Justified text and removed footnote marks leave gaps beyond the line limit. Segments
 /// on one baseline with gaps up to two font sizes and at least 30 characters together
-/// are one line; short neighbours (such as table header cells) stay apart.
+/// are one line; short neighbours (such as table header cells) stay apart, and so do the
+/// columns of an article, whose gap is not wider: other lines begin or end at it as well.
 fn join_justified(
     pieces: &[Piece],
     segments: Vec<Vec<usize>>,
     walls: &[(f32, f32, f32)],
 ) -> Vec<Vec<usize>> {
+    // Left and right end and baseline of each segment, and whether it is short.
+    let ends: Vec<(f32, f32, f32, bool)> = segments
+        .iter()
+        .map(|segment| {
+            let (first, last) = (&pieces[segment[0]], &pieces[*segment.last().unwrap()]);
+            let short = line_text(pieces, segment).trim().chars().count() <= 6;
+            (first.x, last.right, first.y, short)
+        })
+        .collect();
+    let at_columns = |end: &Piece, p: &Piece, big: f32| {
+        let near = |a: f32, b: f32| (a - b).abs() <= 0.05 * big;
+        // Lines above and below that begin or end at the same place.
+        let others = |same: &dyn Fn(f32, f32) -> bool| {
+            let lines = ends
+                .iter()
+                .filter(|line| !line.3 && (line.2 - p.y).abs() > 0.4 * big && same(line.0, line.1));
+            lines.take(2).count() == 2
+        };
+        // A label in front of its text, such as "1.", is no column. It is the first text of
+        // a line, while a stretched word has another one before it.
+        let label = ends.iter().any(|&(left, right, y, short)| {
+            let before = |line: &(f32, f32, f32, bool)| near(line.2, y) && line.1 <= left;
+            short
+                && near(right, end.right)
+                && near(y, end.y)
+                && (!ends.iter().any(before) || others(&|x, _| near(x, left)))
+        });
+        !label && (others(&|x, _| near(x, p.x)) || others(&|_, right| near(right, end.right)))
+    };
     let chains = chain(
         segments,
         |s| &pieces[s[0]],
@@ -285,7 +317,7 @@ fn join_justified(
         exact_line,
         |end, p, big| {
             let gap = p.x - end.right;
-            gap >= 0. && gap < 2. * big && !walled(walls, end, p)
+            gap >= 0. && gap < 2. * big && !walled(walls, end, p) && !at_columns(end, p, big)
         },
     );
     let mut lines = Vec::new();
@@ -1054,6 +1086,69 @@ mod tests {
         ] {
             assert!(found.contains(&alone.to_string()), "{found:?}");
         }
+    }
+    #[test]
+    fn the_close_columns_of_an_article_stay_apart() {
+        // The gap between the columns is one font size, as in LaTeX articles. The second line
+        // on the left is stretched, and a larger heading stands in the right column.
+        let line = |text: &str, x: f32, right: f32, y: f32, size: f32| Piece {
+            right,
+            ..piece(text, x, y, size)
+        };
+        let pieces = vec![
+            line(
+                "Viele Menschen glauben, dass man ohne",
+                50.,
+                290.,
+                700.,
+                10.,
+            ),
+            line("Pause am Nachmittag", 50., 150., 688., 10.),
+            line("mehr", 162., 200., 688., 10.),
+            line("und nicht", 212., 290., 688., 10.),
+            line(
+                "weniger schafft als mit vielen kurzen",
+                50.,
+                290.,
+                676.,
+                10.,
+            ),
+            line(
+                "Pausen, und das Gegenteil stimmt oft.",
+                50.,
+                290.,
+                664.,
+                10.,
+            ),
+            line(
+                "Der Versuch zeigte ein klares Bild vom",
+                300.,
+                540.,
+                700.,
+                10.,
+            ),
+            line(
+                "Nutzen einer Pause für alle zwölf Leute",
+                300.,
+                540.,
+                688.,
+                10.,
+            ),
+            line("Ergebnis", 300., 370., 664., 14.),
+        ];
+        let found: Vec<String> = paragraphs(&pieces, &[], &[])
+            .iter()
+            .map(|p| text(&pieces, p))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "Viele Menschen glauben, dass man ohne Pause am Nachmittag mehr und nicht \
+                weniger schafft als mit vielen kurzen Pausen, und das Gegenteil stimmt oft.",
+                "Der Versuch zeigte ein klares Bild vom Nutzen einer Pause für alle zwölf Leute",
+                "Ergebnis",
+            ]
+        );
     }
     #[test]
     fn justified_lines_join_but_two_close_table_cells_do_not() {

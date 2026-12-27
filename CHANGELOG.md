@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- PDF: the two columns of an article stay apart when they stand close together, as in most papers written with LaTeX. Sentences of both columns were mixed up in the translation.
+
 ## 0.1.69 — 2026-12-26
 
 - Word and PowerPoint: paragraphs in Arabic go from right to left, and a translation from Arabic goes from left to right again. Names, numbers and the period stood in the wrong place of a sentence. Lists, bold text and font sizes follow.
