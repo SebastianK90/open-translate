@@ -60,7 +60,10 @@ const click=async css=>call('POST',`${await element(css)}/click`,{});
 const type=async(css,text)=>call('POST',`${await element(css)}/value`,{text});
 const result=()=>run("return document.getElementById('result-display').textContent");
 const source=()=>run("return document.getElementById('source-text').value");
-const visible=()=>run("return document.visibilityState==='visible'");
+/** Whether a window is on the screen; on Linux the one that is in use here. */
+const visible=(title='Open Translate')=>windows?desktop(`window ${title}`):run("return document.visibilityState==='visible'");
+/** A click on the tray icon, or on Windows a second start, which opens the window of the first. */
+const open=()=>windows?void spawn(app,{stdio:'inherit'}):desktop('click');
 const message=()=>run("return document.getElementById('toast').textContent");
 /** The main window and Quick Assist are there all the time, but not always visible. */
 async function use(label){
@@ -84,20 +87,14 @@ try{
   }
   session=`/session/${(await call('POST','/session',{capabilities:{alwaysMatch:options}})).sessionId}`;
   await wait('the main window',()=>use('main'));
-  let tray;
-  if(windows){
-    assert.equal(await desktop('window'),false,'The app starts in the tray');
-    // A second start opens the window of the first one.
-    spawn(app,{stdio:'inherit'});
-    await wait('the open main window',()=>desktop('window'));
-  }else{
-    tray=await wait('the tray icon',()=>desktop('tray'));
+  const tray=windows?null:await wait('the tray icon',()=>desktop('tray'));
+  if(tray){
     assert.deepEqual([tray.title,tray.icon,tray.menu.length],['Open Translate',[32,32,4096],3]);
     assert.match(tray.tooltip,/^\d+\.\d+\.\d+ · ./);
-    assert.equal(await visible(),false,'The app starts in the tray');
-    await desktop('click');
-    await wait('the open main window',visible);
   }
+  assert.equal(await visible(),false,'The app starts in the tray');
+  await open();
+  await wait('the open main window',()=>visible());
   console.log('The main window is there.');
 
   await type('#source-text','Guten Tag');
@@ -149,22 +146,21 @@ try{
     if(wayland)await desktop('press');else spawnSync('xdotool',['key','ctrl+alt+d'],{stdio:'inherit'});
   }
   await use('quick');
-  await wait('the translation of a selection',async()=>await visible()&&await run("return document.getElementById('quick-output').textContent")===translated('Guten Abend'));
+  await wait('the translation of a selection',async()=>await visible('Quick Assist')&&await run("return document.getElementById('quick-output').textContent")===translated('Guten Abend'));
   await click('#quick-close');
-  await wait('the end of Quick Assist',async()=>!await visible());
+  await wait('the end of Quick Assist',async()=>!await visible('Quick Assist'));
   console.log('A selection is translated in Quick Assist.');
 
   await use('main');
   await click('#window-close');
-  if(windows)await wait('the closed main window',async()=>!await desktop('window'));
-  else{
-    await wait('the closed main window',async()=>!await visible());
-    await desktop('click');
-    await wait('the main window from the tray',visible);
+  await wait('the closed main window',async()=>!await visible());
+  await open();
+  await wait('the main window once more',()=>visible());
+  if(tray){
     await desktop(`menu ${tray.menu[2]}`);
     await wait('the end of the app',()=>desktop('tray').then(()=>false,()=>true));
-    console.log('The tray opens and quits the app.');
   }
+  console.log('The app closes to the tray and opens again.');
 }catch(error){
   // What the page shows, and the last message of the app, which is gone after some seconds.
   if(session)console.error(await run("return document.body.innerText").catch(String),`\nLast message: ${await message().catch(String)}`);

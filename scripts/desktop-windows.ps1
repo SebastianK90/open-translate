@@ -1,4 +1,4 @@
-# Does what packaged-app-check.mjs cannot do inside the app on Windows: looks for its window,
+# Does what packaged-app-check.mjs cannot do inside the app on Windows: looks for its windows,
 # answers the dialog for saving and copies a text twice with Ctrl held. It gets a command per
 # line and sends one line of JSON back.
 # powershell -File desktop-windows.ps1 <process ID of the app>
@@ -21,7 +21,7 @@ while ($null -ne ($line = $commands.ReadLine())) {
   $command, $argument = $line -split ' ', 2
   try {
     $value = switch ($command) {
-      'window' { @(Windows | Where-Object { $_.Current.Name -eq 'Open Translate' }).Count -gt 0 }
+      'window' { @(Windows | Where-Object { $_.Current.Name -eq $argument }).Count -gt 0 }
       'save' {
         # The dialog belongs to the main window.
         $dialog = Windows | ForEach-Object { $_; Find $_ Children ClassNameProperty '#32770' } | Where-Object { $_.Current.ClassName -eq '#32770' } | Select-Object -First 1
