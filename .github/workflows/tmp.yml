@@ -24,24 +24,7 @@ jobs:
           $policy = New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' -Force
           $policy | New-ItemProperty -Name Open-Translate-Windows-x86_64.exe -Value '--remote-debugging-port=9222' | Out-Null
           node scripts/packaged-app-check.mjs "$env:EDGEWEBDRIVER/msedgedriver.exe" (Resolve-Path package/*.exe) $certificate
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-  linux-systems:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        image: ['debian:13', 'ubuntu:24.04', 'archlinux:latest']
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22.23.4'
-      - run: gh release download v0.1.69 --pattern '*.AppImage' --dir package
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y webkit2gtk-driver xvfb openbox xdotool xclip sway wl-clipboard python3-gi
-          sudo sysctl net.ipv4.ip_unprivileged_port_start=443
-      - run: bash scripts/packaged-app-check.sh package/*.AppImage '${{ matrix.image }}'
+          $code = $LASTEXITCODE
+          Write-Host '=== files'
+          Get-ChildItem -Path $env:USERPROFILE, $env:RUNNER_TEMP, (Get-Location).Path, 'C:\Users\Public' -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'Vertrag|cells_EN' } | ForEach-Object FullName
+          if ($code -ne 0) { exit 1 }

@@ -28,6 +28,7 @@ while ($null -ne ($line = $commands.ReadLine())) {
         if ($null -eq $dialog) { $false; break }
         $name = Find $dialog Descendants AutomationIdProperty '1001' | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Edit' } | Select-Object -First 1
         $name.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($argument)
+        [Console]::Error.WriteLine('DIALOG ' + $dialog.Current.Name); foreach ($e in (Find $dialog Descendants IsEnabledProperty $true)) { $v = $null; $has = $e.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$v); if ($has -or $e.Current.ControlType.ProgrammaticName -eq 'ControlType.Button') { [Console]::Error.WriteLine(('{0} | {1} | {2} | {3} | {4}' -f $e.Current.ControlType.ProgrammaticName, $e.Current.AutomationId, $e.Current.ClassName, $e.Current.Name, $(if ($has) { $v.Current.Value }))) } }
         (Find $dialog Children AutomationIdProperty '1')[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         $true
       }
