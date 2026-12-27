@@ -53,6 +53,19 @@ jobs:
               if ($process.ExitCode -ne 0) { throw "Self-test failed: $mode (exit $($process.ExitCode))" }
             }
           } finally { Pop-Location }
+      - name: Use the app as a user does
+        shell: pwsh
+        run: |
+          $certificate = Join-Path $env:RUNNER_TEMP certificate
+          New-Item -ItemType Directory -Path $certificate | Out-Null
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -config scripts/packaged-app-check.cnf -keyout "$certificate/key.pem" -out "$certificate/cert.pem"
+          Import-Certificate -FilePath "$certificate/cert.pem" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          Add-Content -LiteralPath "$env:windir/System32/drivers/etc/hosts" -Value "`n127.0.0.1 oneshot-free.www.deepl.com"
+          # Only with this policy does WebView2 open the port over which the check controls it.
+          $policy = New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' -Force
+          $policy | New-ItemProperty -Name open-translate.exe -Value '--remote-debugging-port=9222' | Out-Null
+          node scripts/packaged-app-check.mjs "$env:EDGEWEBDRIVER/msedgedriver.exe" (Resolve-Path target/x86_64-pc-windows-msvc/release/open-translate.exe) $certificate
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Open-Translate-Windows
@@ -87,7 +100,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y -o Dir::Cache::Archives="$PWD/.tools/apt" -o APT::Sandbox::User=root libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev libxdo-dev libfuse2 file \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-            tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu tesseract-ocr-fra tesseract-ocr-ces tesseract-ocr-ita tesseract-ocr-jpn fonts-dejavu-core fonts-noto-cjk xvfb
+            tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu tesseract-ocr-fra tesseract-ocr-ces tesseract-ocr-ita tesseract-ocr-jpn fonts-dejavu-extra fonts-noto-cjk xvfb
           sudo chown -R "$(id -u):$(id -g)" .tools/apt
       - run: cargo clippy --locked --all-targets -- -D warnings
       - name: Tests including Linux OCR pipe, timeout, output cap and process cleanup
@@ -95,6 +108,8 @@ jobs:
       - name: PDF layout regressions (serial native engine; synthetic fixtures only)
         run: cargo test --locked document::pdf::tests -- --ignored --skip replay_private --skip inspect_private --test-threads=1
       - run: node scripts/check-i18n.mjs
+      - name: Translated PDF pages look as in the saved pictures
+        run: cargo test --locked document::pdf::pictures -- --ignored
       - name: PDF roundtrip
         run: cargo test --locked pdf_roundtrip_preserves -- --ignored
       - name: Replace on X11
@@ -168,3 +183,31 @@ jobs:
           name: Open-Translate-Linux-AppImage
           path: target/release/bundle/appimage/*.AppImage
           if-no-files-found: error
+  # The finished AppImage on systems without its libraries and without Tesseract. The
+  # runner itself has too much installed to show that something is missing in the package.
+  linux-systems:
+    needs: linux-package
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux Mint 22 is based on Ubuntu 24.04, CachyOS on Arch.
+        image: ['debian:13', 'ubuntu:24.04', 'archlinux:latest']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.23.4'
+      - run: gh run download "$GITHUB_RUN_ID" --name Open-Translate-Linux-AppImage --dir package
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y webkit2gtk-driver xvfb
+          sudo sysctl net.ipv4.ip_unprivileged_port_start=443
+      - name: Use the app as a user does
+        run: bash scripts/packaged-app-check.sh package/*.AppImage '${{ matrix.image }}'

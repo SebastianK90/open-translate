@@ -1,0 +1,11 @@
+# The certificate of the server that stands in for DeepL in packaged-app-check.mjs.
+[req]
+distinguished_name = name
+x509_extensions = server
+prompt = no
+[name]
+CN = Open Translate check
+[server]
+basicConstraints = critical, CA:FALSE
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:oneshot-free.www.deepl.com
