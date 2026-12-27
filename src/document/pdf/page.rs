@@ -37,6 +37,8 @@ pub(super) struct Place {
     pub horizontal: bool,
     /// Its line is written from right to left.
     pub right: bool,
+    /// Its piece has a raised or lowered number, as a character of that kind.
+    pub mark: bool,
     pub piece: Piece,
 }
 
@@ -69,6 +71,7 @@ impl Source {
         check: &mut impl FnMut() -> Result<()>,
     ) -> Result<Self> {
         let (styles, mut places) = parts(page, units, check)?;
+        find_marks(&mut places);
         let graphics = Graphics::read(page);
         find_directions(&mut places, &graphics);
         let reading: Vec<Piece> = places
@@ -128,6 +131,9 @@ impl Source {
 
     /// Text that is set again as it was. Arabic letters get their joined forms back.
     pub(super) fn kept_text(&self, place: &Place) -> String {
+        if place.mark {
+            return place.span.text.clone();
+        }
         let text = &place.piece.text;
         if !rtl::contains(text) {
             return text.clone();
@@ -208,6 +214,7 @@ fn parts(
                 translatable: layout::translatable(&span.text, table_codes),
                 horizontal,
                 right: false,
+                mark: false,
                 piece: Piece {
                     // PDFs made with the fonts of Windows name brackets like this.
                     text: span.text.replace('\u{fd3e}', "(").replace('\u{fd3f}', ")"),
@@ -275,6 +282,65 @@ impl Graphics {
             .map(|[left, bottom, end, top]| ((left + end) / 2., bottom, top))
             .collect()
     }
+}
+
+/// A number that stands higher or lower than the larger text it touches, as in "10⁶", "H₂O" or
+/// a footnote. The translation is set on one line, where it would become "106", so it gets
+/// characters that say so.
+fn find_marks(places: &mut [Place]) {
+    let marks: Vec<(usize, String)> = places
+        .iter()
+        .enumerate()
+        .filter(|(_, place)| place.horizontal)
+        .filter_map(|(i, place)| {
+            let (raised, lowered) = (
+                as_mark(&place.piece.text, 0)?,
+                as_mark(&place.piece.text, 1)?,
+            );
+            let p = &place.piece;
+            let height = places.iter().filter(|q| q.horizontal).find_map(|q| {
+                let q = &q.piece;
+                let height = (p.y - q.y) / q.size;
+                let gap = (p.x - q.right).max(q.x - p.right) / q.size;
+                let beside = p.size <= 0.85 * q.size
+                    && (0.1..=0.6).contains(&height.abs())
+                    && (-0.3..=0.3).contains(&gap);
+                (beside && !q.text.trim().is_empty()).then_some(height)
+            })?;
+            Some((i, if height > 0. { raised } else { lowered }))
+        })
+        .collect();
+    for (i, text) in marks {
+        places[i].piece.text = text;
+        places[i].mark = true;
+    }
+}
+
+const PLAIN: &str = "0123456789+-−";
+const MARKS: [&str; 2] = ["⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻", "₀₁₂₃₄₅₆₇₈₉₊₋₋"];
+
+/// The raised (0) or lowered (1) characters for a number with its signs.
+fn as_mark(text: &str, kind: usize) -> Option<String> {
+    let text = text.trim();
+    let mark = |c| {
+        let place = PLAIN.chars().position(|plain| plain == c)?;
+        MARKS[kind].chars().nth(place)
+    };
+    let number = text.contains(|c: char| c.is_ascii_digit());
+    let marks: Option<String> = text.chars().map(mark).collect();
+    marks.filter(|_| number)
+}
+
+/// Without a font for a raised or lowered number it is better set as a normal one than not.
+pub(super) fn without_missing_marks(text: &str, has: impl Fn(char) -> bool) -> String {
+    let plain = |c: char| {
+        let place = MARKS
+            .iter()
+            .find_map(|marks| marks.chars().position(|mark| mark == c));
+        let plain = place.filter(|_| !has(c)).and_then(|n| PLAIN.chars().nth(n));
+        plain.unwrap_or(c)
+    };
+    text.chars().map(plain).collect()
 }
 
 /// Finds out whether each line is written from right to left, and puts Arabic text into the

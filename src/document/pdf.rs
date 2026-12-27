@@ -110,7 +110,7 @@ fn translate_page(
     ensure!(work.spans <= 100_000, "Document too large.");
     let mut source = page::Source::read(&page, units, check)?;
     let mut links = links::read(&page, &source, check)?;
-    let translated = texts::translate(&source, &mut links, translator, check)?;
+    let mut translated = texts::translate(&source, &mut links, translator, check)?;
     work.translated += translated.count;
     // An unchanged page is not written at all.
     if translated.texts.iter().all(Option::is_none) {
@@ -126,6 +126,13 @@ fn translate_page(
     for bold in [false, true] {
         let written = written(&source, &translated, bold);
         fonts.complete(document, bold, &source.styles, &written, &texts, check)?;
+    }
+    for (g, text) in translated.texts.iter_mut().enumerate() {
+        if let Some(text) = text {
+            let style = &source.styles[source.main_unit(g)];
+            let has = |c: char| fonts.have(style, c.encode_utf8(&mut [0; 4]));
+            *text = page::without_missing_marks(text, has);
+        }
     }
     let original = keep::Original::new(document, index)?;
     let again = type3_units(&mut source, fonts);
@@ -391,6 +398,61 @@ mod tests {
         )?;
         std::fs::write(std::env::var("OPEN_TRANSLATE_PDF_OUTPUT")?, result?)?;
         Ok(())
+    }
+
+    #[test]
+    #[ignore = "Requires embedded PDFium and replacement system fonts"]
+    fn raised_and_lowered_numbers_stay_what_they_are() -> Result<()> {
+        let pdfium = library()?;
+        let mut doc = pdfium.create_new_pdf()?;
+        let font = doc.fonts_mut().helvetica();
+        let mut page = doc.pages_mut().create_page_at_end(PdfPagePaperSize::a4())?;
+        let mut x = 50.;
+        for (text, size, y) in [
+            ("Das sind 10", 12., 700.),
+            ("6", 8., 704.),
+            ("Teile H", 12., 700.),
+            ("2", 8., 698.),
+            ("O, siehe unten.", 12., 700.),
+            ("13", 8., 704.),
+        ] {
+            let gap = if text == "Teile H" { 3. } else { 0. };
+            let (x_, y, size) = (
+                PdfPoints::new(x + gap),
+                PdfPoints::new(y),
+                PdfPoints::new(size),
+            );
+            let object = page
+                .objects_mut()
+                .create_text_object(x_, y, text, font, size)?;
+            x = object.bounds()?.right().value;
+        }
+        // The number of the footnote is a link.
+        let area = PdfRect::new_from_values(702., x - 9., 712., x + 0.5);
+        page.annotations_mut()
+            .create_link_annotation("https://example.org/13")?
+            .set_bounds(area)?;
+        drop(page);
+        let mut calls = Vec::new();
+        let output = translate(doc.save_to_bytes()?, |text| {
+            calls.push(text.to_owned());
+            Ok("There are 10⁶ parts H₂O, see below.¹³".into())
+        })?;
+        assert_eq!(calls, ["Das sind 10⁶ Teile H₂O, siehe unten.¹³"]);
+        let read = pdfium.load_pdf_from_byte_vec(output, None)?;
+        let page = read.pages().get(0)?;
+        // The space of Windows fonts reads as one that does not break.
+        let text = page.text()?.all().replace('\u{a0}', " ");
+        assert!(text.contains("10⁶ parts H₂O, see below.¹³"), "{text:?}");
+        let link = page.annotations().get(0)?.bounds()?;
+        assert_eq!(page.text()?.inside_rect(link).trim(), "¹³");
+        Ok(())
+    }
+
+    #[test]
+    fn numbers_without_a_font_for_their_raised_form_become_normal_ones() {
+        let has = |c: char| c != '⁶' && c != '₂';
+        assert_eq!(page::without_missing_marks("10⁶ H₂O m²", has), "106 H2O m²");
     }
 
     #[test]

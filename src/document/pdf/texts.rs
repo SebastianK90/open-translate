@@ -115,6 +115,10 @@ fn runs(source: &Source, g: usize, text: &str) -> Vec<(usize, String, usize)> {
         if found.is_some() {
             end = start + words.len();
         }
+        // The character itself is raised, not its style.
+        if source.places[i].mark {
+            continue;
+        }
         let unit = source.places[i].unit;
         let look = source.look(unit);
         let same = |p: usize| source.look(source.places[p].unit) == look;

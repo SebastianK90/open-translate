@@ -99,15 +99,16 @@ fn link_at(
     (page_text, characters): (&PdfPageText<'_>, &[Placed]),
     thin: &[([f32; 4], PdfColor)],
 ) -> Option<Link> {
-    let (group, line, baseline) = source.groups.iter().enumerate().find_map(|(g, group)| {
+    let (group, line, found) = source.groups.iter().enumerate().find_map(|(g, group)| {
         group.iter().enumerate().find_map(|(l, line)| {
-            let place = line.iter().map(|&i| &source.places[i].piece).find(|p| {
+            let found = line.iter().copied().find(|&i| {
+                let p = &source.places[i].piece;
                 p.x < right - 0.5
                     && p.right > left + 0.5
                     && (bottom - 1. ..=top).contains(&p.y)
                     && top - bottom <= 2.5 * p.size
             })?;
-            Some((g, l, place.y))
+            Some((g, l, &source.places[found]))
         })
     })?;
     let lines = &source.groups[group];
@@ -125,7 +126,15 @@ fn link_at(
             PdfPoints::new(right),
         ))
     };
-    let text = inside(left + 0.5, right - 0.5);
+    // A raised number alone, such as the one of a footnote. It is set on the line from now on.
+    let mark = found.mark && right <= found.piece.right + 1.;
+    let mut level = lines[line].iter().map(|&i| &source.places[i]);
+    let level = level.find(|place| !(mark && place.mark));
+    let baseline = level.unwrap_or(found).piece.y;
+    let text = match mark {
+        true => found.piece.text.clone(),
+        false => inside(left + 0.5, right - 0.5),
+    };
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if !text.chars().any(char::is_alphanumeric) {
         return None;

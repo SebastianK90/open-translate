@@ -272,44 +272,100 @@ fn item_starts(
     items
 }
 
+/// The ends and the baseline of a part of a line.
+struct Segment {
+    left: f32,
+    right: f32,
+    y: f32,
+    chars: usize,
+}
+
+/// All parts of lines on a page, to tell the gap between two columns from a wide one between
+/// two words of justified text.
+struct Segments {
+    all: Vec<Segment>,
+    /// The left and right end of each column: at least two long lines have both.
+    columns: Vec<(f32, f32)>,
+}
+
+impl Segments {
+    fn new(pieces: &[Piece], segments: &[Vec<usize>]) -> Self {
+        let segment = |segment: &Vec<usize>| Segment {
+            left: pieces[segment[0]].x,
+            right: pieces[segment[segment.len() - 1]].right,
+            y: pieces[segment[0]].y,
+            chars: line_text(pieces, segment).trim().chars().count(),
+        };
+        let all: Vec<Segment> = segments.iter().map(segment).collect();
+        let (mut once, mut columns) = (Vec::new(), Vec::new());
+        for line in all.iter().filter(|line| line.chars >= 30) {
+            let same = |c: &(f32, f32)| level(c.0, line.left) && level(c.1, line.right);
+            if columns.iter().any(same) {
+                continue;
+            }
+            let found = if once.iter().any(same) {
+                &mut columns
+            } else {
+                &mut once
+            };
+            found.push((line.left, line.right));
+        }
+        Self { all, columns }
+    }
+
+    /// Whether at least two other lines begin or end at a gap as well. A label in front of
+    /// its text, such as "1.", is no column.
+    fn at_columns(&self, end: &Piece, p: &Piece) -> bool {
+        let near = |a: f32, b: f32| (a - b).abs() <= 0.05 * end.size.max(p.size);
+        let others = |same: &dyn Fn(&Segment) -> bool| {
+            let away = |line: &&Segment| (line.y - p.y).abs() > 0.4 * p.size && line.chars > 6;
+            let lines = self.all.iter().filter(away).filter(|line| same(line));
+            lines.take(2).count() == 2
+        };
+        // It is the first text of a line, while a stretched word has another one before it.
+        let label = self.all.iter().any(|own| {
+            let before = |line: &Segment| near(line.y, own.y) && line.right <= own.left;
+            own.chars <= 6
+                && near(own.right, end.right)
+                && near(own.y, end.y)
+                && (!self.all.iter().any(before) || others(&|line| near(line.left, own.left)))
+        });
+        !label
+            && (others(&|line| near(line.left, p.x)) || others(&|line| near(line.right, end.right)))
+    }
+
+    /// Whether the line with this gap reaches from one end of a column to the other.
+    fn stretched(&self, end: &Piece, p: &Piece) -> bool {
+        let words = |piece: &Piece| piece.text.contains(char::is_alphabetic);
+        let beside = self.all.iter().filter(|line| level(line.y, p.y));
+        let line: Vec<&Segment> = beside.collect();
+        words(end)
+            && words(p)
+            && self.columns.iter().any(|&(left, right)| {
+                left - 1. <= end.x
+                    && p.right <= right + 1.
+                    && line.iter().any(|part| level(part.left, left))
+                    && line.iter().any(|part| level(part.right, right))
+            })
+    }
+}
+
+/// The last letter of a line moves its end a little.
+fn level(a: f32, b: f32) -> bool {
+    (a - b).abs() <= 1.
+}
+
 /// Justified text and removed footnote marks leave gaps beyond the line limit. Segments
 /// on one baseline with gaps up to two font sizes and at least 30 characters together
 /// are one line; short neighbours (such as table header cells) stay apart, and so do the
-/// columns of an article, whose gap is not wider: other lines begin or end at it as well.
+/// columns of an article, whose gap is not wider. In a narrow column the gaps can be wider
+/// still.
 fn join_justified(
     pieces: &[Piece],
     segments: Vec<Vec<usize>>,
     walls: &[(f32, f32, f32)],
 ) -> Vec<Vec<usize>> {
-    // Left and right end and baseline of each segment, and whether it is short.
-    let ends: Vec<(f32, f32, f32, bool)> = segments
-        .iter()
-        .map(|segment| {
-            let (first, last) = (&pieces[segment[0]], &pieces[*segment.last().unwrap()]);
-            let short = line_text(pieces, segment).trim().chars().count() <= 6;
-            (first.x, last.right, first.y, short)
-        })
-        .collect();
-    let at_columns = |end: &Piece, p: &Piece, big: f32| {
-        let near = |a: f32, b: f32| (a - b).abs() <= 0.05 * big;
-        // Lines above and below that begin or end at the same place.
-        let others = |same: &dyn Fn(f32, f32) -> bool| {
-            let lines = ends
-                .iter()
-                .filter(|line| !line.3 && (line.2 - p.y).abs() > 0.4 * big && same(line.0, line.1));
-            lines.take(2).count() == 2
-        };
-        // A label in front of its text, such as "1.", is no column. It is the first text of
-        // a line, while a stretched word has another one before it.
-        let label = ends.iter().any(|&(left, right, y, short)| {
-            let before = |line: &(f32, f32, f32, bool)| near(line.2, y) && line.1 <= left;
-            short
-                && near(right, end.right)
-                && near(y, end.y)
-                && (!ends.iter().any(before) || others(&|x, _| near(x, left)))
-        });
-        !label && (others(&|x, _| near(x, p.x)) || others(&|_, right| near(right, end.right)))
-    };
+    let page = Segments::new(pieces, &segments);
     let chains = chain(
         segments,
         |s| &pieces[s[0]],
@@ -317,7 +373,10 @@ fn join_justified(
         exact_line,
         |end, p, big| {
             let gap = p.x - end.right;
-            gap >= 0. && gap < 2. * big && !walled(walls, end, p) && !at_columns(end, p, big)
+            gap >= 0.
+                && (gap < 2. * big || gap < 5. * big && page.stretched(end, p))
+                && !walled(walls, end, p)
+                && !page.at_columns(end, p)
         },
     );
     let mut lines = Vec::new();
@@ -1089,8 +1148,8 @@ mod tests {
     }
     #[test]
     fn the_close_columns_of_an_article_stay_apart() {
-        // The gap between the columns is one font size, as in LaTeX articles. The second line
-        // on the left is stretched, and a larger heading stands in the right column.
+        // The gap between the columns is one font size, as in LaTeX articles. Two lines on the
+        // left are stretched, and a larger heading stands in the right column.
         let line = |text: &str, x: f32, right: f32, y: f32, size: f32| Piece {
             right,
             ..piece(text, x, y, size)
@@ -1113,11 +1172,14 @@ mod tests {
                 676.,
                 10.,
             ),
+            // The gap after a sentence is even wider, here three font sizes.
+            line("Pausen, und das stimmt oft. Das", 50., 220., 664., 10.),
+            line("Gegenteil", 250., 290., 664., 10.),
             line(
-                "Pausen, und das Gegenteil stimmt oft.",
+                "ist aber genauso oft zu sehen, sagt man",
                 50.,
                 290.,
-                664.,
+                652.,
                 10.,
             ),
             line(
@@ -1144,7 +1206,8 @@ mod tests {
             found,
             [
                 "Viele Menschen glauben, dass man ohne Pause am Nachmittag mehr und nicht \
-                weniger schafft als mit vielen kurzen Pausen, und das Gegenteil stimmt oft.",
+                weniger schafft als mit vielen kurzen Pausen, und das stimmt oft. Das Gegenteil \
+                ist aber genauso oft zu sehen, sagt man",
                 "Der Versuch zeigte ein klares Bild vom Nutzen einer Pause für alle zwölf Leute",
                 "Ergebnis",
             ]
