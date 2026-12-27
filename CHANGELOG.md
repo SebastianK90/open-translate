@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Linux: a message with an unknown header field no longer cuts the app off from D-Bus (RUSTSEC-2026-0724 in zbus). Another program of the same user could stop the tray icon and the shortcuts until the next start, on systems with dbus-broker or an old dbus-daemon.
+
 ## 0.1.70 — 2026-12-27
 
 - PDF: the two columns of an article stay apart when they stand close together, as in most papers written with LaTeX. Sentences of both columns were mixed up in the translation.
