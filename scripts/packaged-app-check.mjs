@@ -132,7 +132,7 @@ try{
 
   await click('#document-save');
   // Windows hides extensions, so the name is typed without one. The stand-in of Linux saves at once.
-  if(windows)await wait('the dialog for saving',()=>desktop(`save ${path.join(saved,'Vertrag.pdf')}`));
+  if(windows)await wait('the dialog for saving',()=>desktop(`save ${path.join(saved,'Vertrag')}`));
   await wait('the message about the saved document',async()=>/gespeichert/.test(await message()));
   const name=windows?'Vertrag.pdf':'pdf-positioned-cells_EN.pdf';
   assert.deepEqual(fs.readdirSync(saved).filter(name=>name!=='Screenshot.png'),[name]);
