@@ -93,6 +93,7 @@ impl DictionaryClient {
             "fr" => "fr",
             "ja" => "ja",
             "it" => "it",
+            "es" => "es",
             // Not known whether the dictionary has Turkish labels.
             "tr" => "en",
             _ => bail!("Invalid dictionary request."),

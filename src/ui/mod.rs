@@ -1062,6 +1062,12 @@ fn tray_words(language: &str) -> [&'static str; 4] {
             "Çıkış",
             "Web (deneysel)",
         ],
+        "es" => [
+            "Abrir traductor",
+            "Portapapeles · Traducción / Write",
+            "Salir",
+            "Web (experimental)",
+        ],
         _ => [
             "Übersetzer öffnen",
             "Zwischenablage · Translate / Write",

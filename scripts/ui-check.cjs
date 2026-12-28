@@ -185,9 +185,9 @@ const fs=require('node:fs'),http=require('node:http'),assert=require('node:asser
   await page.locator('#main-mode-write').click();await page.locator('#source-text').fill('Einstellungen');
   await page.evaluate(()=>{window.testWriteTextByStyle={casual:'Kopieren'};});await page.keyboard.press('Control+Enter');await page.waitForTimeout(200);
   await page.locator('#app-menu-toggle').click();await page.locator('#settings-open').click();
-  const titles={en:'Settings',de:'Einstellungen',cs:'Nastavení',fr:'Paramètres',ja:'設定',tr:'Ayarlar',it:'Impostazioni'};
-  const historyNames={en:'History',de:'Verlauf',cs:'Historie',fr:'Historique',ja:'履歴',tr:'Geçmiş',it:'Cronologia'};
-  for(const locale of ['en','de','cs','fr','ja','tr','it']){
+  const titles={en:'Settings',de:'Einstellungen',cs:'Nastavení',fr:'Paramètres',ja:'設定',tr:'Ayarlar',es:'Ajustes',it:'Impostazioni'};
+  const historyNames={en:'History',de:'Verlauf',cs:'Historie',fr:'Historique',ja:'履歴',tr:'Geçmiş',es:'Historial',it:'Cronologia'};
+  for(const locale of ['en','de','cs','fr','ja','tr','es','it']){
     await page.locator('#ui-language').selectOption(locale);await page.waitForTimeout(60);
     assert.equal(await page.locator('html').getAttribute('lang'),locale);
     assert.equal(await page.locator('#settings-dialog h2').innerText(),titles[locale]);
@@ -208,7 +208,7 @@ const fs=require('node:fs'),http=require('node:http'),assert=require('node:asser
   const periods=await page.evaluate(()=>['result-display','quick-output'].map(id=>{const el=document.getElementById(id),text='مرحبا (Open Translate) 2026.\nHello world.';el.textContent=text;for(let e=el;e;e=e.parentElement)e.hidden=false;const x=i=>{const r=document.createRange();r.setStart(el.firstChild,i);r.setEnd(el.firstChild,i+1);return r.getBoundingClientRect().x;};const line=text.indexOf('\n');return [x(line-1)<x(0),x(text.length-1)>x(line+1),x(0)>x(line+1)];}));
   assert.deepEqual(periods,[[true,true,true],[true,true,true]]);
   assert.deepEqual(errors,[]);
-  console.log('UI checks passed: seven UI languages, localized settings/overlay/styles, persisted locale, unchanged user text, editor layout, styles, startup policies, races, safe rendering.');
+  console.log('UI checks passed: eight UI languages, localized settings/overlay/styles, persisted locale, unchanged user text, editor layout, styles, startup policies, races, safe rendering.');
  } finally {await browser.close();server.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
 

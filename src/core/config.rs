@@ -203,7 +203,7 @@ impl Config {
     }
     pub fn validate(&self) -> Result<()> {
         anyhow::ensure!(
-            ["en", "de", "cs", "fr", "ja", "it", "tr"].contains(&self.ui_language.as_str()),
+            ["en", "de", "cs", "fr", "ja", "it", "tr", "es"].contains(&self.ui_language.as_str()),
             "Invalid interface language."
         );
         anyhow::ensure!(
@@ -697,7 +697,7 @@ mod tests {
     #[test]
     fn all_ui_languages_persist_and_unknown_languages_are_rejected() {
         let mut config = Config::default();
-        for language in ["en", "de", "cs", "fr", "ja", "it", "tr"] {
+        for language in ["en", "de", "cs", "fr", "ja", "it", "tr", "es"] {
             config.ui_language = language.into();
             assert!(config.validate().is_ok());
             let loaded: Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();

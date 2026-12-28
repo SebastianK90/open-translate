@@ -12,7 +12,7 @@ pub enum NativeText {
     SelectArea,
 }
 
-/// Columns: German, English, Czech, French, Japanese, Italian, Turkish; English is the fallback.
+/// Columns: German, English, Czech, French, Japanese, Italian, Turkish, Spanish; English is the fallback.
 pub fn native_text(language: &str, text: NativeText) -> &'static str {
     let row = match text {
         NativeText::StartupFailed => [
@@ -23,6 +23,7 @@ pub fn native_text(language: &str, text: NativeText) -> &'static str {
             "Open Translate を起動できませんでした",
             "Impossibile avviare Open Translate",
             "Open Translate başlatılamadı",
+            "No se pudo iniciar Open Translate",
         ],
         NativeText::SaveDocument => [
             "Dokument speichern",
@@ -32,6 +33,7 @@ pub fn native_text(language: &str, text: NativeText) -> &'static str {
             "ドキュメントを保存",
             "Salva documento",
             "Belgeyi kaydet",
+            "Guardar documento",
         ],
         NativeText::AllFiles => [
             "Alle Dateien",
@@ -41,6 +43,7 @@ pub fn native_text(language: &str, text: NativeText) -> &'static str {
             "すべてのファイル",
             "Tutti i file",
             "Tüm dosyalar",
+            "Todos los archivos",
         ],
         NativeText::TranslateSelection => [
             "Markierten Text übersetzen",
@@ -50,6 +53,7 @@ pub fn native_text(language: &str, text: NativeText) -> &'static str {
             "選択したテキストを翻訳",
             "Traduci il testo selezionato",
             "Seçili metni çevir",
+            "Traducir el texto seleccionado",
         ],
         NativeText::SelectArea => [
             "Open Translate – Bereich auswählen",
@@ -59,6 +63,7 @@ pub fn native_text(language: &str, text: NativeText) -> &'static str {
             "Open Translate – 範囲を選択",
             "Open Translate – Seleziona area",
             "Open Translate – Alan seç",
+            "Open Translate – Seleccionar área",
         ],
     };
     let column = match language {
@@ -68,6 +73,7 @@ pub fn native_text(language: &str, text: NativeText) -> &'static str {
         "ja" => 4,
         "it" => 5,
         "tr" => 6,
+        "es" => 7,
         _ => 1,
     };
     row[column]
@@ -81,10 +87,10 @@ mod tests {
         let text = NativeText::SaveDocument;
         assert_eq!(native_text("de", text), "Dokument speichern");
         assert_eq!(native_text("xx", text), "Save document");
-        let all: std::collections::HashSet<_> = ["de", "en", "cs", "fr", "ja", "it", "tr"]
+        let all: std::collections::HashSet<_> = ["de", "en", "cs", "fr", "ja", "it", "tr", "es"]
             .iter()
             .map(|language| native_text(language, NativeText::AllFiles))
             .collect();
-        assert_eq!(all.len(), 7);
+        assert_eq!(all.len(), 8);
     }
 }
