@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Integrate dependency PRs #22–#28: zip 9.10.1, uuid 1.30.0, libc 0.2.192, pdfium-render 0.9.8, tokio 1.55.1, thiserror 2.0.24 and quick-xml 0.43.0. The new quick-xml reads repeated attributes and namespaces in Word and PowerPoint files more strictly.
+
 ## 0.1.71 — 2026-12-27
 
 - Linux: a message with an unknown header field no longer cuts the app off from D-Bus (RUSTSEC-2026-0724 in zbus). Another program of the same user could stop the tray icon and the shortcuts until the next start, on systems with dbus-broker or an old dbus-daemon.
