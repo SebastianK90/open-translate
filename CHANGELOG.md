@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.72 — 2026-12-28
 
 - The interface is also available in Turkish and Spanish.
 - Searching for a language or in the history ignores accents: "ingles" finds "inglés". It also finds words with the Turkish letters İ and ı, whichever form of i is typed.
