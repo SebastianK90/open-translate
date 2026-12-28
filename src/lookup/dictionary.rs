@@ -93,6 +93,8 @@ impl DictionaryClient {
             "fr" => "fr",
             "ja" => "ja",
             "it" => "it",
+            // Not known whether the dictionary has Turkish labels.
+            "tr" => "en",
             _ => bail!("Invalid dictionary request."),
         };
         let key = format!("{source_code}:{target_code}:{ui}:{query}");

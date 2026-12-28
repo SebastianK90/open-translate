@@ -14,7 +14,7 @@ captureStaticText();
 const isOverlay = new URLSearchParams(location.search).has('overlay');
 const native = Boolean(window.__TAURI__);
 const invoke = (command, args = {}) => native ? window.__TAURI__.core.invoke(command, args) : Promise.reject(new Error('Bitte die Desktop-App mit cargo run starten. Die Browseransicht zeigt nur die Oberfläche.'));
-import {languages, writeLanguages, languageChoices} from './languages.js';
+import {languages, writeLanguages, languageChoices, fold} from './languages.js';
 let config = {provider:'web',write_provider:null,document_provider:null,gemini_model:'gemini-3.5-flash-lite',azure_region:'',source:'AUTO',target:'DE',theme:'light',history_enabled:true,start_in_tray:true,hotkey_ms:350,selection_shortcut:'',quick_mode_policy:'remember_last',last_mode:'translate',write_language:'DE',write_style:'simple',ui_language:'de',quick_position_policy:'remember_last',main_size:{width:1140,height:760},quick_size:{width:630,height:384}};
 const writingStyles={default:['Standard','Grammatik und Formulierungen verbessern, ohne einen bestimmten Schreibstil vorzugeben.'],simple:['Einfach','Kurze Sätze, verständliche Worte und eine klare Aussage.'],business:['Geschäftlich','Professionell formuliert – für E-Mails, Angebote und deinen Arbeitsalltag.'],academic:['Akademisch','Präzise und sachlich formuliert – mit einer strukturierten Ausdrucksweise.'],casual:['Locker','Unkompliziert, natürlich und nahbar. So, wie du dich unterhältst.']};
 const styleLanguages=['DE','EN','EN-GB','EN-US','FR','ES','IT','PT','PT-BR','PT-PT'];
@@ -179,8 +179,8 @@ function renderHistory() {
   $('clear-history').disabled=entries.length===0;
   // setView renders the list when it is opened; building it in the background made every tab slow.
   if(!['history','favorites'].includes(view))return;
-  const q = $('history-search').value.toLocaleLowerCase();
-  const list = entries.filter(e => (view !== 'favorites' || e.favorite) && `${e.request.text} ${e.translation.text}`.toLocaleLowerCase().includes(q));
+  const q = fold($('history-search').value);
+  const list = entries.filter(e => (view !== 'favorites' || e.favorite) && fold(`${e.request.text} ${e.translation.text}`).includes(q));
   $('history-list').replaceChildren(...(list.length ? list.map(card) : [empty(q ? t('Keine passenden Übersetzungen.') : view === 'favorites' ? t('Noch keine Favoriten.') : t('Dein Verlauf ist noch leer.'),view === 'favorites' ? t('Mit dem Stern im Verlauf speicherst du Lieblingsübersetzungen.') : t('Hier findest du deine lokal gespeicherten Übersetzungen.'))]));
 }
 // The web backend sends long texts in 1,500-character pieces, up to 15,000 in total.
@@ -244,8 +244,8 @@ async function toggleQuickLanguage(side='target'){
 function syncQuickSource(){ $('quick-target-label').textContent = nameOf(quickMode === 'write' ? config.write_language : (quickResult?.target || config.target)); $('quick-source-label').textContent = config.source==='AUTO' ? (quickResult&&quickMode==='translate'&&quickResult.detected_source ? t('{language} erkannt',{language:nameOf(quickResult.detected_source)}) : t('Automatisch erkennen')) : nameOf(config.source); }
 function invalidateQuick() {quickGeneration++;pendingQuick=null;quickResult=null;syncQuickSource();$('quick-copy').disabled=true;updateReplaceButton();$('quick-output').textContent='';}
 function renderLanguages() {
-  const q = $('language-search').value.toLocaleLowerCase();
-  const options = languages.filter(([code,name])=>(selectionSide !== 'write_language' || writeLanguages.includes(code)) && (selectionSide !== 'target' || code !== 'AUTO') && `${name} ${code} ${nameOf(code)}`.toLocaleLowerCase().includes(q));
+  const q = fold($('language-search').value);
+  const options = languages.filter(([code,name])=>(selectionSide !== 'write_language' || writeLanguages.includes(code)) && (selectionSide !== 'target' || code !== 'AUTO') && fold(`${name} ${code} ${nameOf(code)}`).includes(q));
   $('language-list').replaceChildren(...options.map(([code])=> { const btn = document.createElement('button'); btn.className = 'language-option';btn.classList.toggle('selected',config[selectionSide] === code); const label = document.createElement('small');label.textContent = code;btn.append(document.createTextNode(nameOf(code)),label);btn.addEventListener('click', async()=> {config[selectionSide] = code;if(isOverlay)invalidateQuick();syncLabels();invalidate();$('language-dialog').close();try{await persist();if(isOverlay && quickOriginal) await translateQuick(quickOriginal);else if(!isOverlay)scheduleMain(true);}catch(e){notify(errorText(e));}});return btn; }));
 }
 async function swap() {

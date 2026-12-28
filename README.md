@@ -2,7 +2,7 @@
 
 # Open Translate
 
-Independent desktop translation client for **Windows x64** and **Linux x64**, built with Rust and Tauri 2. The interface supports English, German, Czech, French, Japanese and Italian. This project is not affiliated with or endorsed by DeepL, Google or Microsoft.
+Independent desktop translation client for **Windows x64** and **Linux x64**, built with Rust and Tauri 2. The interface supports English, German, Czech, French, Japanese, Italian and Turkish. This project is not affiliated with or endorsed by DeepL, Google or Microsoft.
 
 It was called DeepL Client up to version 0.1.51 ([old repository](https://github.com/SebastianK90/DeepL-Client)); settings, history and API keys of that version are copied on the first start.
 

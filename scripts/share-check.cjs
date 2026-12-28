@@ -19,7 +19,7 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   await page.keyboard.press('Escape');assert.equal(await page.locator('#share-dialog').isVisible(),false);assert.equal(await page.locator('#share').evaluate(el=>document.activeElement===el),true);
   await page.evaluate(()=>window.shareError=null);await page.locator('#share').click();await page.evaluate(()=>window.listeners['load-translation']({payload:[{text:'New input',source:'DE',target:'EN-GB'},{text:'New result',detected_source:'DE'},'translate']}));await page.locator('#share-outlook').click();assert.equal(await page.evaluate(()=>window.calls.filter(c=>c.name==='share_text').at(-1).args.text),'Shared 🌍\n日本語 <b>plain text</b>');
   await load();await page.locator('#share').click();
-  for(const [locale,label] of [['en','Share result'],['de','Ergebnis teilen'],['cs','Sdílet výsledek'],['fr','Partager le résultat'],['ja','結果を共有'],['it','Condividi risultato']]){
+  for(const [locale,label] of [['en','Share result'],['de','Ergebnis teilen'],['cs','Sdílet výsledek'],['fr','Partager le résultat'],['ja','結果を共有'],['it','Condividi risultato'],['tr','Sonucu paylaş']]){
    await page.evaluate(ui_language=>window.listeners['settings-changed']({payload:{ui_language}}),locale);
    assert.equal(await page.locator('#share-heading').innerText(),label);
    assert.equal(await page.locator('#share-preview').innerText(),'Shared 🌍\n日本語 <b>plain text</b>');

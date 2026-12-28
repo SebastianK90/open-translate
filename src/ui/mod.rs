@@ -1056,6 +1056,12 @@ fn tray_words(language: &str) -> [&'static str; 4] {
             "Esci",
             "Web (sperimentale)",
         ],
+        "tr" => [
+            "Çeviriciyi aç",
+            "Pano · Çeviri / Write",
+            "Çıkış",
+            "Web (deneysel)",
+        ],
         _ => [
             "Übersetzer öffnen",
             "Zwischenablage · Translate / Write",
