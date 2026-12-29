@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.73 — 2026-12-29
 
 - At the first start the interface uses the language of the system, or English if it does not have it. It was always German before. Saved settings keep their language.
 
