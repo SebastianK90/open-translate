@@ -37,7 +37,7 @@ exec docker run --rm --init --network host --ipc host --security-opt apparmor=un
   --add-host oneshot-free.www.deepl.com:127.0.0.1 \\
   --env DISPLAY --env WAYLAND_DISPLAY --env XDG_RUNTIME_DIR --env DBUS_SESSION_BUS_ADDRESS \\
   --env WEBKIT_INSPECTOR_SERVER --env TAURI_WEBVIEW_AUTOMATION=true \\
-  --env SSL_CERT_FILE="$work/cert.pem" --env APPIMAGE_EXTRACT_AND_RUN=1 --env LANG=C.UTF-8 \\
+  --env SSL_CERT_FILE="$work/cert.pem" --env APPIMAGE_EXTRACT_AND_RUN=1 --env LANG=C.UTF-8 --env LANGUAGE=de \\
   --volume /tmp/.X11-unix:/tmp/.X11-unix --volume "$work:$work" \\
   --volume "$PWD/tests:$PWD/tests:ro" --volume "$appimage:/Open-Translate.AppImage:ro" \\
   "$tag" /Open-Translate.AppImage > "$work/app.log" 2>&1

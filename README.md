@@ -35,7 +35,7 @@ Get the file for your system from [Releases](https://github.com/SebastianK90/ope
 ## First start
 
 1. **The app starts in the tray.** Open the main window with a left click on the tray icon, or from its menu. GNOME shows no tray icons without an extension, so the main window opens there. To always see the main window, turn off **Start in tray** in Settings; it applies from the next start.
-2. **The interface starts in German.** To change it, open the menu (☰), then **Einstellungen** → **Allgemein** → **Sprache der Oberfläche**.
+2. **The interface uses the language of your system**, or English if it does not have it. To change it, open the menu (☰), then **Settings** → **General** → **Interface language**.
 3. **You can translate at once.** The app starts with the experimental DeepL web service, which needs no key. You can choose another service in Settings.
 
 Closing the main window hides it in the tray. To exit, use **Quit** in the tray menu or the app menu.

@@ -170,7 +170,63 @@ fn selected_style<'de, D: serde::Deserializer<'de>>(
         style => style,
     })
 }
+/// The languages of the interface.
+const UI_LANGUAGES: [&str; 8] = ["en", "de", "cs", "fr", "ja", "it", "tr", "es"];
+/// The system's first language that the interface has, or English.
+pub fn system_ui_language() -> &'static str {
+    first_ui_language(&system_languages())
+}
+fn first_ui_language(system: &[String]) -> &'static str {
+    system
+        .iter()
+        .filter_map(|name| name.split(['-', '_', '.', '@']).next())
+        .find_map(|code| UI_LANGUAGES.into_iter().find(|ui| *ui == code))
+        .unwrap_or("en")
+}
+/// The languages the user prefers, best first, such as "de_DE.UTF-8" or "de-DE".
+#[cfg(target_os = "linux")]
+fn system_languages() -> Vec<String> {
+    gtk::glib::language_names()
+        .iter()
+        .map(|name| name.to_string())
+        .collect()
+}
+#[cfg(target_os = "windows")]
+fn system_languages() -> Vec<String> {
+    use windows_sys::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+    let (mut count, mut length) = (0, 0);
+    let mut names = Vec::<u16>::new();
+    // The first call returns the length, the second one the names with a zero after each.
+    for _ in 0..2 {
+        names.resize(length as usize, 0);
+        let buffer = if names.is_empty() {
+            std::ptr::null_mut()
+        } else {
+            names.as_mut_ptr()
+        };
+        // SAFETY: the buffer has room for `length` characters, or is null with length 0.
+        if unsafe {
+            GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, buffer, &mut length)
+        } == 0
+        {
+            return Vec::new();
+        }
+    }
+    String::from_utf16_lossy(&names)
+        .split('\0')
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
 impl Config {
+    /// Settings of a new user. A saved file without a language is German, as it was before
+    /// the language could be chosen.
+    fn first_start() -> Self {
+        Self {
+            ui_language: system_ui_language().into(),
+            ..Self::default()
+        }
+    }
     /// Write runs on DeepL or Gemini; Google Cloud Translation and Azure have no Write.
     pub fn write_service(&self) -> ProviderMode {
         self.write_provider.unwrap_or(match self.provider {
@@ -203,7 +259,7 @@ impl Config {
     }
     pub fn validate(&self) -> Result<()> {
         anyhow::ensure!(
-            ["en", "de", "cs", "fr", "ja", "it", "tr", "es"].contains(&self.ui_language.as_str()),
+            UI_LANGUAGES.contains(&self.ui_language.as_str()),
             "Invalid interface language."
         );
         anyhow::ensure!(
@@ -334,7 +390,7 @@ impl Storage {
                 Ok(config)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let config = Config::default();
+                let config = Config::first_start();
                 self.save_config(&config)?;
                 Ok(config)
             }
@@ -350,7 +406,7 @@ impl Storage {
             Err(error) if error.downcast_ref::<std::io::Error>().is_some() => Err(error),
             Err(_) => {
                 std::fs::rename(&self.config, self.config.with_extension("toml.broken"))?;
-                let config = Config::default();
+                let config = Config::first_start();
                 self.save_config(&config)?;
                 Ok((config, true))
             }
@@ -693,6 +749,35 @@ mod tests {
         std::fs::write(&store.config, "ui_language = \"fr\"\nunknown_key = 1\n").unwrap();
         assert!(store.load_config().is_err());
         assert_eq!(store.saved_ui_language().as_deref(), Some("fr"));
+    }
+    #[test]
+    fn a_new_user_gets_the_language_of_the_system() {
+        let first = |names: &[&str]| {
+            first_ui_language(
+                &names
+                    .iter()
+                    .map(|name| name.to_string())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(first(&["es_ES.UTF-8", "es_ES", "es", "C"]), "es");
+        assert_eq!(first(&["de-AT", "en-US"]), "de");
+        assert_eq!(first(&["pl_PL.UTF-8", "pl", "fr_FR", "fr", "C"]), "fr");
+        assert_eq!(first(&["pl-PL"]), "en");
+        assert_eq!(first(&["C"]), "en");
+        assert!(!system_languages().is_empty());
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Storage {
+            config: dir.path().join("config.toml"),
+            history: dir.path().join("history.json"),
+        };
+        assert_eq!(
+            store.load_config().unwrap().ui_language,
+            system_ui_language()
+        );
+        std::fs::write(&store.config, "theme = \"dark\"\n").unwrap();
+        assert_eq!(store.load_config().unwrap().ui_language, "de");
     }
     #[test]
     fn all_ui_languages_persist_and_unknown_languages_are_rejected() {

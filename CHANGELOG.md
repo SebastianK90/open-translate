@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- At the first start the interface uses the language of the system, or English if it does not have it. It was always German before. Saved settings keep their language.
+
 ## 0.1.72 — 2026-12-28
 
 - The interface is also available in Turkish and Spanish.

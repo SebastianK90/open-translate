@@ -53,7 +53,7 @@ fn main() {
         let language = crate::core::config::Storage::discover()
             .ok()
             .and_then(|storage| storage.saved_ui_language())
-            .unwrap_or_else(|| "de".into());
+            .unwrap_or_else(|| crate::core::config::system_ui_language().into());
         let failed = crate::core::native_text::native_text(
             &language,
             crate::core::native_text::NativeText::StartupFailed,

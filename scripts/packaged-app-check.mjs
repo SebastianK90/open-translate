@@ -130,7 +130,8 @@ try{
   await click('#document-save');
   // Windows hides extensions, so the name is typed without one. The stand-in of Linux saves at once.
   if(windows)await wait('the dialog for saving',()=>desktop(`save ${path.join(saved,'Vertrag')}`));
-  await wait('the message about the saved document',async()=>/gespeichert/.test(await message()));
+  // The app starts in the language of the system: English on GitHub's Windows, German in the container.
+  await wait('the message about the saved document',async()=>(windows?/saved/:/gespeichert/).test(await message()));
   const name=windows?'Vertrag.pdf':'pdf-positioned-cells_EN.pdf';
   assert.deepEqual(fs.readdirSync(saved).filter(name=>name!=='Screenshot.png'),[name]);
   const [original,pdf]=[fixture('pdf-positioned-cells.pdf'),path.join(saved,name)].map(file=>fs.readFileSync(file));
