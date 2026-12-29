@@ -49,6 +49,8 @@ Thumbs.db
 # part of the public source distribution. Public documentation is allowlisted.
 /docs/*
 !/docs/BUILD.md
+!/docs/DESKTOPS.md
+!/docs/images/
 !/docs/PRIVACY.md
 !/docs/ARCHITECTURE.md
 !/docs/THIRD_PARTY.md
