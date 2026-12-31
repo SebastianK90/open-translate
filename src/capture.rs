@@ -1,4 +1,5 @@
 //! Local screen selection and OCR; no screenshot is uploaded.
+use crate::document::scan::{Lines, Picture, Word};
 use anyhow::Result;
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(target_os = "linux")]
@@ -200,6 +201,14 @@ fn ocr_models(language: &str) -> Result<&'static str> {
 }
 #[cfg(target_os = "linux")]
 fn read_image_text(bytes: &[u8], language: &str) -> Result<String> {
+    let timeout = std::time::Duration::from_secs(30);
+    let out = ocr_process::run(tesseract(language)?, bytes, timeout, 64 * 1024, &mut || {
+        Ok(())
+    })?;
+    checked_text(&String::from_utf8(out)?)
+}
+#[cfg(target_os = "linux")]
+fn tesseract(language: &str) -> Result<std::process::Command> {
     let lang = ocr_models(language)?;
     let bundled = std::env::current_exe()
         .ok()
@@ -222,13 +231,72 @@ fn read_image_text(bytes: &[u8], language: &str) -> Result<String> {
     // Several threads wait for each other more than they work: a full screen of text took
     // 44 seconds with two of them and 8 with one.
     command.env("OMP_THREAD_LIMIT", "1");
-    let out = ocr_process::run(
-        command,
-        bytes,
-        std::time::Duration::from_secs(30),
-        64 * 1024,
-    )?;
-    checked_text(&String::from_utf8(out)?)
+    Ok(command)
+}
+/// Reads a page of a document, with the place of each word.
+#[cfg(target_os = "linux")]
+pub fn read_page(
+    picture: &Picture,
+    language: &str,
+    check: &mut dyn FnMut() -> Result<()>,
+) -> Result<Lines> {
+    let mut command = tesseract(language)?;
+    command.args(["--dpi", "200", "-c", "tessedit_create_tsv=1"]);
+    let mut image = format!("P5\n{} {}\n255\n", picture.width, picture.height).into_bytes();
+    image.extend(&picture.grey);
+    let timeout = std::time::Duration::from_secs(120);
+    let out = ocr_process::run(command, &image, timeout, 4 * 1024 * 1024, check)?;
+    Ok(tesseract_lines(&String::from_utf8(out)?))
+}
+/// The lines in Tesseract's table of words. It also finds "words" in photos and dirt, but is
+/// not sure about them. Lines and borders are read as signs.
+#[cfg(target_os = "linux")]
+fn tesseract_lines(table: &str) -> Lines {
+    const SURE: f32 = 55.;
+    let words = table.lines().filter_map(|row| {
+        let columns: Vec<&str> = row.split('\t').collect();
+        let [
+            "5",
+            _,
+            block,
+            paragraph,
+            line,
+            _,
+            left,
+            top,
+            width,
+            height,
+            sure,
+            text,
+        ] = columns[..]
+        else {
+            return None;
+        };
+        let number = |text: &str| text.parse::<f32>().ok();
+        let (left, top) = (number(left)?, number(top)?);
+        let word = Word {
+            text: text.trim().to_owned(),
+            left,
+            top,
+            right: left + number(width)?,
+            bottom: top + number(height)?,
+        };
+        let line = [block, paragraph, line].map(str::to_owned);
+        (!word.text.is_empty()).then_some((line, number(sure)?, word))
+    });
+    let words: Vec<_> = words.collect();
+    let paragraphs = words.chunk_by(|a, b| a.0[..2] == b.0[..2]);
+    let sure = paragraphs.filter(|paragraph| {
+        let words = paragraph
+            .iter()
+            .filter(|w| w.2.text.contains(char::is_alphanumeric));
+        let sure: Vec<f32> = words.map(|word| word.1).collect();
+        !sure.is_empty() && sure.iter().sum::<f32>() >= SURE * sure.len() as f32
+    });
+    let lines = sure.flat_map(|paragraph| paragraph.chunk_by(|a, b| a.0 == b.0));
+    lines
+        .map(|line| line.iter().map(|word| word.2.clone()).collect())
+        .collect()
 }
 #[cfg(target_os = "linux")]
 mod area;
@@ -238,6 +306,14 @@ mod ocr_process;
 mod portal;
 #[cfg(not(any(target_os = "windows", target_os = "linux")))]
 fn read_image_text(_bytes: &[u8], _language: &str) -> Result<String> {
+    anyhow::bail!("Text recognition is not supported on this system.")
+}
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+pub fn read_page(
+    _picture: &Picture,
+    _language: &str,
+    _check: &mut dyn FnMut() -> Result<()>,
+) -> Result<Lines> {
     anyhow::bail!("Text recognition is not supported on this system.")
 }
 #[cfg(target_os = "windows")]
@@ -402,19 +478,65 @@ fn recognize_bitmap(
     bitmap: windows::Graphics::Imaging::SoftwareBitmap,
     language: &str,
 ) -> Result<String> {
-    use anyhow::Context;
-    use windows::{Globalization::Language, Media::Ocr::OcrEngine};
-    let engine = ocr_language(language).and_then(|code|Language::CreateLanguage(&code.into()).ok()).and_then(|lang|OcrEngine::TryCreateFromLanguage(&lang).ok()).or_else(||OcrEngine::TryCreateFromUserProfileLanguages().ok()).context("No Windows OCR language is installed. Please install a Windows language pack with text recognition.")?;
-    let recognized = engine
-        .RecognizeAsync(&bitmap)
-        .context("Windows text recognition failed.")?
-        .join()
-        .context("Windows text recognition failed.")?;
     let mut lines = Vec::new();
-    for line in recognized.Lines()? {
+    for line in recognized(&bitmap, language)?.Lines()? {
         lines.push(line.Text()?.to_string_lossy());
     }
     checked_text(&lines.join("\n"))
+}
+
+/// Reads a page of a document, with the place of each word.
+#[cfg(target_os = "windows")]
+pub fn read_page(
+    picture: &Picture,
+    language: &str,
+    check: &mut dyn FnMut() -> Result<()>,
+) -> Result<Lines> {
+    use windows::{
+        Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap},
+        Storage::Streams::DataWriter,
+    };
+    check()?;
+    let _apartment = Apartment::new()?;
+    let writer = DataWriter::new()?;
+    writer.WriteBytes(&picture.grey)?;
+    let bitmap = SoftwareBitmap::CreateCopyFromBuffer(
+        &writer.DetachBuffer()?,
+        BitmapPixelFormat::Gray8,
+        picture.width as i32,
+        picture.height as i32,
+    )?;
+    let mut lines = Vec::new();
+    for line in recognized(&bitmap, language)?.Lines()? {
+        let mut words = Vec::new();
+        for word in line.Words()? {
+            let area = word.BoundingRect()?;
+            words.push(Word {
+                text: word.Text()?.to_string_lossy(),
+                left: area.X,
+                top: area.Y,
+                right: area.X + area.Width,
+                bottom: area.Y + area.Height,
+            });
+        }
+        lines.push(words);
+    }
+    Ok(lines)
+}
+
+#[cfg(target_os = "windows")]
+fn recognized(
+    bitmap: &windows::Graphics::Imaging::SoftwareBitmap,
+    language: &str,
+) -> Result<windows::Media::Ocr::OcrResult> {
+    use anyhow::Context;
+    use windows::{Globalization::Language, Media::Ocr::OcrEngine};
+    let engine = ocr_language(language).and_then(|code|Language::CreateLanguage(&code.into()).ok()).and_then(|lang|OcrEngine::TryCreateFromLanguage(&lang).ok()).or_else(||OcrEngine::TryCreateFromUserProfileLanguages().ok()).context("No Windows OCR language is installed. Please install a Windows language pack with text recognition.")?;
+    engine
+        .RecognizeAsync(bitmap)
+        .context("Windows text recognition failed.")?
+        .join()
+        .context("Windows text recognition failed.")
 }
 
 #[cfg(target_os = "windows")]
@@ -463,6 +585,34 @@ mod tests {
             let refused = ["RU", "UK", "BG", "EL", "ZH", "KO", "AR"].contains(language);
             assert_eq!(ocr_models(language).is_err(), refused, "{language}");
         }
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_page_has_the_lines_that_tesseract_is_sure_of() {
+        let row = |line: &str, sure: f32, text: &str| {
+            format!("5\t1\t{line}\t1\t10\t20\t30\t12\t{sure}\t{text}\n")
+        };
+        let table = [
+            "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\n".to_owned(),
+            "4\t1\t1\t1\t1\t0\t10\t20\t90\t12\t-1\t\n".to_owned(),
+            row("1\t1\t1", 96., "Guten"),
+            row("1\t1\t1", 90.5, "Tag"),
+            row("1\t1\t1", 95., " "),
+            // Hard to read, but in the same paragraph as the line before.
+            row("1\t1\t2", 20., "Ende.[!Q]"),
+            // What it sees in a photo.
+            row("2\t1\t1", 31., "ıY"),
+            row("3\t1\t1", 95., "|"),
+        ];
+        let lines = tesseract_lines(&table.concat());
+        let texts: Vec<Vec<&str>> = lines
+            .iter()
+            .map(|line| line.iter().map(|word| word.text.as_str()).collect())
+            .collect();
+        assert_eq!(texts, [vec!["Guten", "Tag"], vec!["Ende.[!Q]"]]);
+        let word = &lines[0][0];
+        let sides = [word.left, word.top, word.right, word.bottom];
+        assert_eq!(sides, [10., 20., 40., 32.]);
     }
     #[test]
     fn screenshot_and_image_ocr_share_one_reservation_and_release_after_cancel() {

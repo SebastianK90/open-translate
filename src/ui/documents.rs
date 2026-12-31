@@ -2,6 +2,7 @@
 use super::{AppState, lock};
 use crate::{
     core::{TranslationRequest, WritingStyle},
+    document::scan::{Lines, Picture, Reader},
     provider::TranslationProvider,
 };
 use base64::Engine;
@@ -12,6 +13,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
 };
 use tauri::{Emitter, Manager, State};
@@ -58,9 +60,11 @@ impl Jobs {
     }
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Default, Serialize)]
 pub struct Progress {
     id: String,
+    // How many pages without text have been read; 0 once their texts are translated.
+    pages: usize,
     completed: usize,
     // 0 while the number of texts is not known.
     total: usize,
@@ -72,6 +76,127 @@ pub struct Completed {
     name: String,
     bytes: usize,
     segments: usize,
+}
+
+/// The recognized lines of a page, or why it could not be read.
+type Page = Result<Lines, String>;
+
+/// The language of recognized text by its most usual words, if there is no doubt.
+fn language_of(lines: &Lines) -> Option<&'static str> {
+    const USUAL: [(&str, &str); 5] = [
+        ("DE", " der und ist nicht mit das von den dem ein "),
+        ("EN", " the of and is that with this are was be "),
+        ("FR", " les des et est une dans pour du au sur "),
+        ("IT", " il di che per del della sono alla gli non "),
+        ("CS", " se na že je do jsou pro byl nebo jako "),
+    ];
+    let words = lines.iter().flatten();
+    let words: Vec<String> = words
+        .map(|word| format!(" {} ", word.text.to_lowercase()))
+        .collect();
+    let mut counts = USUAL.map(|(language, usual)| {
+        let count = words.iter().filter(|word| usual.contains(*word)).count();
+        (count, language)
+    });
+    counts.sort_unstable();
+    let [.., (second, _), (most, language)] = counts;
+    (most >= 5 && most >= 3 * second).then_some(language)
+}
+
+/// Reads the pages without text of a document while `run` hands out their pictures: several
+/// at the same time, as each one takes seconds.
+fn read_pages<T>(
+    language: &str,
+    stopped: &(impl Fn() -> anyhow::Result<()> + Sync),
+    progress: &(impl Fn(Progress) + Sync),
+    run: impl FnOnce(&mut Reader) -> T,
+) -> (T, Vec<Page>) {
+    let threads = std::thread::available_parallelism().map_or(1, |count| count.get() - 1);
+    // Pictures are large, so only one waits.
+    let (sender, receiver) = mpsc::sync_channel::<(usize, Picture)>(1);
+    let receiver = Mutex::new(receiver);
+    let pages = Mutex::new(Vec::new());
+    // Looking for all languages at once, "für" is often read as "fiir".
+    let found = std::sync::OnceLock::new();
+    let read_page = |picture: &Picture| {
+        let read = |language| crate::capture::read_page(picture, language, &mut || stopped());
+        let known = (language != "AUTO").then_some(language);
+        if let Some(language) = known.or_else(|| found.get().copied()) {
+            return read(language);
+        }
+        let lines = read("AUTO")?;
+        match language_of(&lines) {
+            Some(language) => read(found.get_or_init(|| language)),
+            None => Ok(lines),
+        }
+    };
+    let read = || {
+        loop {
+            let next = receiver.lock().unwrap_or_else(|e| e.into_inner()).recv();
+            let Ok((number, picture)) = next else { break };
+            let lines = read_page(&picture);
+            let mut pages = pages.lock().unwrap_or_else(|e| e.into_inner());
+            pages.push((number, lines.map_err(|error| format!("{error:#}"))));
+            progress(Progress {
+                pages: pages.len(),
+                ..Default::default()
+            });
+        }
+    };
+    let result = std::thread::scope(|scope| {
+        for _ in 0..threads.clamp(1, 4) {
+            scope.spawn(read);
+        }
+        let mut count = 0;
+        let result = run(&mut |picture| {
+            sender.send((count, picture))?;
+            count += 1;
+            Ok(Lines::new())
+        });
+        drop(sender);
+        result
+    });
+    let mut pages = pages.into_inner().unwrap_or_else(|e| e.into_inner());
+    pages.sort_by_key(|page| page.0);
+    (result, pages.into_iter().map(|page| page.1).collect())
+}
+
+/// Gives the pages out again in their order.
+fn known(pages: &[Page]) -> impl FnMut(Picture) -> anyhow::Result<Lines> {
+    let mut pages = pages.iter().cloned();
+    move |_| {
+        let page = pages.next().unwrap_or(Ok(Lines::new()));
+        page.map_err(anyhow::Error::msg)
+    }
+}
+
+/// All texts of a document, without changing it. A repeated text is sent once, so it counts
+/// once.
+fn texts(
+    bytes: Vec<u8>,
+    extension: &str,
+    reader: &mut Reader,
+    stopped: &impl Fn() -> anyhow::Result<()>,
+) -> anyhow::Result<Vec<String>> {
+    let (mut texts, mut seen, mut characters) = (Vec::new(), HashSet::new(), 0);
+    crate::document::translate_cancellable(
+        bytes,
+        extension,
+        |text| {
+            if seen.insert(text.to_owned()) {
+                characters += text.chars().count();
+                texts.push(text.to_owned());
+                anyhow::ensure!(
+                    characters <= 300_000 && texts.len() <= 10_000,
+                    "Document exceeds 300,000 characters or 10,000 text sections."
+                );
+            }
+            Ok(text.to_owned())
+        },
+        reader,
+        &mut || stopped(),
+    )?;
+    Ok(texts)
 }
 
 /// Pass 1 collects the texts without changing the document, so they can be sent in
@@ -87,13 +212,11 @@ fn translate_in_batches(
     runtime: &tokio::runtime::Handle,
     cancel: &AtomicBool,
     deadline: Option<tokio::time::Instant>,
-    progress: impl Fn(usize, usize, usize),
+    progress: impl Fn(Progress) + Sync,
 ) -> anyhow::Result<(Vec<u8>, usize, String)> {
     let mut cache = HashMap::new();
     let mut cache_bytes = 0usize;
-    let mut completed = 0;
-    let mut characters = 0;
-    let mut stop = || {
+    let stopped = || {
         anyhow::ensure!(
             !cancel.load(Ordering::Acquire),
             "Document translation cancelled."
@@ -102,26 +225,15 @@ fn translate_in_batches(
     };
     // Pass 1 collects the texts without changing the document, so they can be sent
     // in batches (up to 50 per API request) instead of one request per text.
-    let mut pending = Vec::new();
-    let mut seen = HashSet::new();
-    crate::document::translate_cancellable(
-        bytes.clone(),
-        extension,
-        |text| {
-            // A repeated text is sent once, so it counts once.
-            if seen.insert(text.to_owned()) {
-                characters += text.chars().count();
-                completed += 1;
-                anyhow::ensure!(
-                    characters <= 300_000 && completed <= 10_000,
-                    "Document exceeds 300,000 characters or 10,000 text sections."
-                );
-                pending.push(text.to_owned());
-            }
-            Ok(text.to_owned())
-        },
-        &mut stop,
-    )?;
+    let (pending, pages) = read_pages(&template.source, &stopped, &progress, |reader| {
+        texts(bytes.clone(), extension, reader, &stopped)
+    });
+    // The words of pages without text are only known now.
+    let pending = match pages.is_empty() {
+        true => pending?,
+        false => texts(bytes.clone(), extension, &mut known(&pages), &stopped)?,
+    };
+    let mut characters: usize = pending.iter().map(|text| text.chars().count()).sum();
     // A batch does not tell the language of its texts, so a sample does. As in the text
     // view, a document already in the target language goes to another one.
     if template.source == "AUTO"
@@ -174,10 +286,15 @@ fn translate_in_batches(
             sent_characters += text.chars().count();
         }
         start = end;
-        progress(start, pending.len(), sent_characters);
+        progress(Progress {
+            completed: start,
+            total: pending.len(),
+            characters: sent_characters,
+            ..Default::default()
+        });
     }
     // Pass 2 writes the document from the cache; misses still go out one by one.
-    let (mut sections, mut completed) = (completed, 0);
+    let (mut sections, mut completed) = (pending.len(), 0);
     let output = crate::document::translate_cancellable(
         bytes,
         extension,
@@ -212,13 +329,18 @@ fn translate_in_batches(
                 ))?;
                 let result = or_source(text, result);
                 remember(&mut cache, &mut cache_bytes, text, result.clone())?;
-                progress(completed + 1, 0, characters);
+                progress(Progress {
+                    completed: completed + 1,
+                    characters,
+                    ..Default::default()
+                });
                 result
             };
             completed += 1;
             Ok(translated)
         },
-        &mut stop,
+        &mut known(&pages),
+        &mut || stopped(),
     )?;
     Ok((output, completed, template.target))
 }
@@ -369,17 +491,10 @@ pub async fn translate_document(
             &runtime,
             &cancel,
             deadline,
-            |completed, total, characters| {
-                let _ = worker_app.emit_to(
-                    "main",
-                    "document-progress",
-                    Progress {
-                        id: worker_id.clone(),
-                        completed,
-                        total,
-                        characters,
-                    },
-                );
+            |progress| {
+                let id = worker_id.clone();
+                let _ =
+                    worker_app.emit_to("main", "document-progress", Progress { id, ..progress });
             },
         )?;
         anyhow::ensure!(
@@ -658,6 +773,7 @@ fn choose_download(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::scan::Word;
 
     #[test]
     fn the_font_command_fits_the_distribution() {
@@ -751,6 +867,57 @@ mod tests {
         }
     }
     #[test]
+    fn recognized_text_tells_its_language_unless_it_has_several() {
+        let line = |text: &str| -> Vec<Word> {
+            let word = |text: &str| Word {
+                text: text.into(),
+                left: 0.,
+                top: 0.,
+                right: 1.,
+                bottom: 1.,
+            };
+            text.split(' ').map(word).collect()
+        };
+        let german = line("Der Mieter und das Haus ist nicht mit dem Keller verbunden");
+        let english = line("The tenant and that house is not with the cellar and is of this");
+        assert_eq!(language_of(&vec![german.clone()]), Some("DE"));
+        assert_eq!(language_of(&vec![english.clone()]), Some("EN"));
+        assert_eq!(language_of(&vec![german, english]), None);
+        assert_eq!(language_of(&vec![line("Der Mieter")]), None);
+    }
+    /// Without a model for the language each page fails at once.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pages_are_read_at_the_same_time_and_keep_their_order() {
+        let progress = Mutex::new(Vec::new());
+        let (sent, pages) = read_pages(
+            "RU",
+            &|| Ok(()),
+            &|p: Progress| progress.lock().unwrap().push(p.pages),
+            |reader| {
+                for _ in 0..9 {
+                    let picture = Picture {
+                        width: 1,
+                        height: 1,
+                        grey: vec![0],
+                    };
+                    assert_eq!(reader(picture).unwrap(), Lines::new());
+                }
+                "sent"
+            },
+        );
+        assert_eq!((sent, pages.len()), ("sent", 9));
+        assert_eq!(progress.into_inner().unwrap(), Vec::from_iter(1..=9));
+        let mut again = known(&pages);
+        let picture = Picture {
+            width: 1,
+            height: 1,
+            grey: vec![0],
+        };
+        let error = again(picture).unwrap_err().to_string();
+        assert!(error.contains("cannot read this language"), "{error}");
+    }
+    #[test]
     fn repeated_texts_count_once_against_the_document_limits() {
         // 400,000 characters in all, but one text of 4,000 sent once.
         let paragraph = format!("<w:p><w:r><w:t>{}</w:t></w:r></w:p>", "wort ".repeat(800));
@@ -765,7 +932,7 @@ mod tests {
             runtime.handle(),
             &AtomicBool::new(false),
             None,
-            |_, _, _| {},
+            |_| {},
         )
         .unwrap();
         assert_eq!(
@@ -786,7 +953,7 @@ mod tests {
                 runtime.handle(),
                 &AtomicBool::new(false),
                 None,
-                |_, _, _| {},
+                |_| {},
             )
             .is_err()
         );
@@ -816,7 +983,7 @@ mod tests {
             runtime.handle(),
             &AtomicBool::new(false),
             None,
-            |done, total, _| reports.lock().unwrap().push((done, total)),
+            |p| reports.lock().unwrap().push((p.completed, p.total)),
         )
         .unwrap();
         assert_eq!(*provider.batches.lock().unwrap(), [50, 10]);
@@ -858,7 +1025,7 @@ mod tests {
                 runtime.handle(),
                 &AtomicBool::new(false),
                 None,
-                |_, _, _| {},
+                |_| {},
             )
             .unwrap();
             assert_eq!(used, expected);

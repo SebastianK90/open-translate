@@ -3,12 +3,15 @@
 //!
 //! After an intended change of the layout, write new pictures and look at them:
 //! `UPDATE_PDF_PICTURES=1 cargo test pdf::pictures -- --ignored`
+//! This also reads the words of `without-text.pdf` again, which every version of Tesseract
+//! does a little differently.
 use super::*;
+use crate::document::scan::{Lines, Picture};
 use image::{GrayImage, Luma, imageops};
 use std::path::Path;
 
 /// Changes every word on its own, so that a part of a sentence is changed in the same way.
-fn words(text: &str, change: impl Fn(&str) -> String) -> String {
+fn changed(text: &str, change: impl Fn(&str) -> String) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some(first) = rest.chars().next() {
@@ -99,22 +102,43 @@ fn translated_pages_look_as_in_the_saved_pictures() -> Result<()> {
     let results = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/pdf-pictures");
     std::fs::create_dir_all(&results)?;
     let mut wrong = Vec::new();
+    let update = std::env::var_os("UPDATE_PDF_PICTURES").is_some();
+    let words = folder.join("without-text.json");
+    if update {
+        let mut pages: Vec<Lines> = Vec::new();
+        let mut read = |picture: Picture| {
+            pages.push(crate::capture::read_page(&picture, "DE", &mut || Ok(()))?);
+            Ok(Lines::new())
+        };
+        let pdf = std::fs::read(folder.join("without-text.pdf"))?;
+        let nothing = translate_cancellable(pdf, |_| unreachable!(), &mut read, &mut || Ok(()));
+        assert!(nothing.is_err());
+        std::fs::write(&words, serde_json::to_string(&pages)? + "\n")?;
+    }
+    let words: Vec<Lines> = serde_json::from_slice(&std::fs::read(words)?)?;
     for name in [
         "article",
         "bilingual",
         "rental-chrome",
         "rental-libreoffice",
         "turned",
+        "without-text",
     ] {
         let pdf = std::fs::read(folder.join(name).with_extension("pdf"))?;
         let mut versions = vec![render(pdf.clone())?];
         for change in [longer, cyrillic, arabic] {
-            let translated = translate(pdf.clone(), |text| Ok(words(text, change)))?;
+            let mut pages = words.iter().cloned();
+            let translated = translate_cancellable(
+                pdf.clone(),
+                |text| Ok(changed(text, change)),
+                &mut |_| Ok(pages.next().unwrap()),
+                &mut || Ok(()),
+            )?;
             versions.push(render(translated)?);
         }
         let new = sheet(&versions);
         let saved = folder.join(name).with_extension("png");
-        if std::env::var_os("UPDATE_PDF_PICTURES").is_some() {
+        if update {
             new.save(&saved)?;
             continue;
         }

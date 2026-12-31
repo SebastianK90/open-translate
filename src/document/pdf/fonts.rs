@@ -16,6 +16,7 @@ struct Further {
     parts: Vec<Font>,
 }
 
+#[derive(Default)]
 pub(super) struct Fonts {
     /// The replacement for each font of the document.
     usual: HashMap<PathBuf, Font>,
@@ -26,35 +27,14 @@ pub(super) struct Fonts {
 
 impl Fonts {
     /// Embeds full Unicode TrueType fonts rather than reuse an incomplete source subset.
-    pub(super) fn load(
-        document: &mut PdfDocument<'_>,
-        check: &mut impl FnMut() -> Result<()>,
-    ) -> Result<Self> {
-        let mut paths = BTreeSet::new();
-        for page in document.pages().iter() {
-            check()?;
-            for object in page.objects().iter() {
-                check()?;
-                if let Some(text) = object.as_text_object() {
-                    let font = text.font();
-                    let (bold, italic) = font_style(&font);
-                    paths.insert(font_path(&font.name(), bold, italic)?);
-                }
-            }
-        }
-        let mut usual = HashMap::new();
-        for path in paths {
-            check()?;
-            let widths = truetype::widths(truetype::Font(&std::fs::read(&path)?, 0))
+    pub(super) fn add(&mut self, document: &mut PdfDocument<'_>, path: &PathBuf) -> Result<()> {
+        if !self.usual.contains_key(path) {
+            let widths = truetype::widths(truetype::Font(&std::fs::read(path)?, 0))
                 .context("Invalid PDF font.")?;
-            let token = document.fonts_mut().load_true_type_from_file(&path, true)?;
-            usual.insert(path, (token, widths));
+            let token = document.fonts_mut().load_true_type_from_file(path, true)?;
+            self.usual.insert(path.clone(), (token, widths));
         }
-        Ok(Self {
-            usual,
-            further: HashMap::new(),
-            order: Default::default(),
-        })
+        Ok(())
     }
 
     /// Prepares the regular or bold text of a page: a character that the replacement font of

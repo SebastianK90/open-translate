@@ -3,6 +3,8 @@
 use std::process::{Child, Command};
 
 pub(super) const MEMORY_BYTES: usize = 2 * 1024 * 1024 * 1024;
+/// As long as the process may run at all: drawing and reading 500 scanned pages takes minutes.
+const CPU_SECONDS: u64 = super::OVERALL.as_secs();
 #[cfg(target_os = "linux")]
 pub(super) struct ProcessLimit;
 
@@ -24,7 +26,7 @@ pub(super) fn configure(command: &mut Command) -> anyhow::Result<()> {
                     MEMORY_BYTES as libc::rlim_t,
                     MEMORY_BYTES as libc::rlim_t,
                 ),
-                (libc::RLIMIT_CPU, 60, 61),
+                (libc::RLIMIT_CPU, CPU_SECONDS, CPU_SECONDS + 1),
                 (libc::RLIMIT_CORE, 0, 0),
                 (libc::RLIMIT_FSIZE, 128 * 1024 * 1024, 128 * 1024 * 1024),
             ] {
@@ -263,7 +265,7 @@ pub(super) fn attach(child: &Child) -> anyhow::Result<ProcessLimit> {
         | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
     limits.BasicLimitInformation.ActiveProcessLimit = 1;
     // Windows job CPU time is user-mode time in 100-nanosecond units.
-    limits.BasicLimitInformation.PerProcessUserTimeLimit = 60 * 10_000_000;
+    limits.BasicLimitInformation.PerProcessUserTimeLimit = CPU_SECONDS as i64 * 10_000_000;
     limits.ProcessMemoryLimit = MEMORY_BYTES;
     // SAFETY: the live job handle and correctly sized limits buffer remain
     // valid throughout the call. The child has not received a PDF yet.
@@ -299,7 +301,8 @@ pub(super) fn attach(child: &Child) -> anyhow::Result<ProcessLimit> {
     anyhow::ensure!(
         observed.ProcessMemoryLimit == MEMORY_BYTES
             && observed.BasicLimitInformation.ActiveProcessLimit == 1
-            && observed.BasicLimitInformation.PerProcessUserTimeLimit == 60 * 10_000_000
+            && observed.BasicLimitInformation.PerProcessUserTimeLimit
+                == CPU_SECONDS as i64 * 10_000_000
             && observed.BasicLimitInformation.LimitFlags & limits.BasicLimitInformation.LimitFlags
                 == limits.BasicLimitInformation.LimitFlags,
         "Windows did not retain the required PDF worker job limits"
@@ -373,7 +376,7 @@ mod tests {
         }
         for (resource, soft, hard) in [
             (libc::RLIMIT_AS, 2_147_483_648, 2_147_483_648),
-            (libc::RLIMIT_CPU, 60, 61),
+            (libc::RLIMIT_CPU, CPU_SECONDS, CPU_SECONDS + 1),
             (libc::RLIMIT_CORE, 0, 0),
             (libc::RLIMIT_FSIZE, 134_217_728, 134_217_728),
         ] {

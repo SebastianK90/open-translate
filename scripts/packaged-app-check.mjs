@@ -119,11 +119,18 @@ try{
     console.log('A screenshot is read.');
   }
 
-  requests.length=0;
   await click('[data-view=files]');
-  await type('#document-input',fixture('pdf-positioned-cells.pdf'));
-  await click('#document-start');
-  await wait('the translation of a document',()=>run("return !!document.getElementById('document-save').offsetParent"));
+  const translate=async file=>{
+    requests.length=0;
+    await type('#document-input',fixture(file));
+    await click('#document-start');
+    await wait('the translation of a document',()=>run("return !!document.getElementById('document-save').offsetParent"),120);
+  };
+  await translate('pdf/without-text.pdf');
+  const found=['Mietvertrag',/zweiten Obergeschoss/,/dritten Werktag/,'Heizung'].filter(text=>requests.some(request=>request.match(text)));
+  assert.equal(found.length,4,`Of a PDF without text only this was read: ${JSON.stringify(requests)}`);
+  console.log('A scanned document is translated.');
+  await translate('pdf-positioned-cells.pdf');
   assert(requests.length>0,'The document was finished without a translation');
   console.log('A document is translated.');
 

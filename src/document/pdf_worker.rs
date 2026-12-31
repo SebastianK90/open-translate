@@ -1,8 +1,9 @@
 //! PDF parsing runs only in a bounded child. Translation/keyring access stays in the parent.
 mod limits;
 mod protocol;
+use super::scan::{Lines, Picture, Reader};
 use anyhow::{Result, ensure};
-use protocol::{FAILURE, Frame, INPUT, OUTPUT, REQUEST, RESPONSE};
+use protocol::{FAILURE, Frame, INPUT, OUTPUT, PICTURE, REQUEST, RESPONSE, WORDS};
 use std::{
     process::{Child, Command, Stdio},
     sync::mpsc,
@@ -87,6 +88,7 @@ fn receive_text(bytes: Vec<u8>) -> Result<String> {
 pub(super) fn translate(
     bytes: Vec<u8>,
     mut translator: impl FnMut(&str) -> Result<String>,
+    reader: &mut Reader,
     check: &mut impl FnMut() -> Result<()>,
 ) -> Result<Vec<u8>> {
     let executable = std::env::current_exe()?;
@@ -94,6 +96,7 @@ pub(super) fn translate(
         Command::new(executable),
         bytes,
         &mut translator,
+        reader,
         check,
         IDLE,
     )
@@ -102,6 +105,7 @@ fn run(
     mut command: Command,
     bytes: Vec<u8>,
     translator: &mut impl FnMut(&str) -> Result<String>,
+    reader: &mut Reader,
     check: &mut impl FnMut() -> Result<()>,
     idle: Duration,
 ) -> Result<Vec<u8>> {
@@ -177,8 +181,9 @@ fn run(
         });
         scope.spawn(move || {
             loop {
-                let result = protocol::read(&mut stdout, &[REQUEST, OUTPUT, FAILURE]);
-                let last = !result.as_ref().is_ok_and(|frame| frame.kind == REQUEST);
+                let result = protocol::read(&mut stdout, &[REQUEST, PICTURE, OUTPUT, FAILURE]);
+                let asks = |frame: &Frame| [REQUEST, PICTURE].contains(&frame.kind);
+                let last = !result.as_ref().is_ok_and(asks);
                 if events_tx.send(Event::Read(result)).is_err() || last {
                     break;
                 }
@@ -194,6 +199,7 @@ fn run(
             let mut characters = 0usize;
             let mut seen = std::collections::HashSet::new();
             let mut total = 0usize;
+            let mut pictures = 0usize;
             loop {
                 check()?;
                 ensure!(start.elapsed() < OVERALL, "PDF processing timed out.");
@@ -222,6 +228,20 @@ fn run(
                             write_tx.send(Frame {
                                 kind: RESPONSE,
                                 bytes: translated.into_bytes(),
+                            })?;
+                            pending_write = true;
+                            deadline = Instant::now();
+                        }
+                        PICTURE => {
+                            pictures += 1;
+                            ensure!(pictures <= 500, "The PDF has more than 500 pages.");
+                            // A picture that cannot be read stays as it is.
+                            let lines = reader(Picture::from_bytes(bytes)?);
+                            check()?;
+                            let lines = lines.map_err(|error| format!("{error:#}"));
+                            write_tx.send(Frame {
+                                kind: WORDS,
+                                bytes: serde_json::to_vec(&lines)?,
                             })?;
                             pending_write = true;
                             deadline = Instant::now();
@@ -284,6 +304,12 @@ pub(crate) fn child_entry() -> Result<()> {
     let mut stdin = std::io::stdin().lock();
     let mut stdout = std::io::stdout().lock();
     let input = protocol::read(&mut stdin, &[INPUT])?;
+    let pipes = std::cell::RefCell::new((stdin, &mut stdout));
+    let ask = |kind, bytes, answer| -> Result<Vec<u8>> {
+        let (stdin, stdout) = &mut *pipes.borrow_mut();
+        protocol::write(*stdout, &Frame { kind, bytes })?;
+        Ok(protocol::read(stdin, &[answer])?.bytes)
+    };
     let result = super::pdf::translate_cancellable(
         input.bytes,
         |text| {
@@ -291,15 +317,12 @@ pub(crate) fn child_entry() -> Result<()> {
                 text.chars().count() <= super::MAX_SECTION_CHARS,
                 "PDF text too large."
             );
-            protocol::write(
-                &mut stdout,
-                &Frame {
-                    kind: REQUEST,
-                    bytes: text.as_bytes().to_vec(),
-                },
-            )?;
-            let response = protocol::read(&mut stdin, &[RESPONSE])?;
-            Ok(String::from_utf8(response.bytes)?)
+            let translated = ask(REQUEST, text.as_bytes().to_vec(), RESPONSE)?;
+            Ok(String::from_utf8(translated)?)
+        },
+        &mut |picture| {
+            let lines = ask(PICTURE, picture.to_bytes(), WORDS)?;
+            serde_json::from_slice::<Result<Lines, String>>(&lines)?.map_err(anyhow::Error::msg)
         },
         &mut || Ok(()),
     );
@@ -345,6 +368,7 @@ mod tests {
             shell("/bin/sleep 10"),
             bytes,
             &mut |_| unreachable!(),
+            &mut |_| unreachable!(),
             &mut || Ok(()),
             Duration::from_millis(150),
         );
@@ -357,6 +381,7 @@ mod tests {
         let result = run(
             shell("/bin/sleep 10"),
             b"%PDF-test".to_vec(),
+            &mut |_| unreachable!(),
             &mut |_| unreachable!(),
             &mut || {
                 anyhow::ensure!(
@@ -388,6 +413,7 @@ mod tests {
         let result = run(
             command,
             b"%PDF-test".to_vec(),
+            &mut |_| unreachable!(),
             &mut |_| unreachable!(),
             &mut || Ok(()),
             Duration::from_secs(2),
@@ -421,6 +447,7 @@ mod tests {
                     shell(script),
                     b"%PDF-test".to_vec(),
                     &mut |_| unreachable!(),
+                    &mut |_| unreachable!(),
                     &mut || Ok(()),
                     Duration::from_secs(2)
                 )
@@ -438,6 +465,7 @@ mod tests {
         let output = run(
             command,
             b"%PDF-test".to_vec(),
+            &mut |_| unreachable!(),
             &mut |_| unreachable!(),
             &mut || Ok(()),
             Duration::from_secs(2),
@@ -474,6 +502,7 @@ pub(crate) fn self_test() -> Result<()> {
             calls += 1;
             Ok("Hallo Welt".into())
         },
+        &mut |_| unreachable!(),
         &mut || Ok(()),
     )?;
     ensure!(

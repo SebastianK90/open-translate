@@ -14,7 +14,7 @@ Open Translate is an independent project. It is not affiliated with or endorsed 
 - **Write:** improves a text in its own language, in nine languages and several styles.
 - **Quick Assist:** select text in any program and press a shortcut. The translation opens in a small window, where you can copy it or put it in place of the original.
 - **Images and screenshots:** the text is read on your computer and then translated.
-- **Documents:** PDF, DOCX and PPTX files of up to 32 MB keep their layout.
+- **Documents:** PDF, DOCX and PPTX files of up to 32 MB keep their layout. The text of scanned PDFs is recognized on your computer.
 - **More:** reading aloud, a history with favorites, light and dark themes, and an interface in English, German, Czech, French, Japanese, Italian, Turkish and Spanish.
 
 <img src="docs/images/quick-assist.png" alt="Quick Assist with a translated sentence and the buttons Copy, Open in editor and Replace" width="560">
@@ -72,11 +72,11 @@ How permissions, **Replace** and window positions work on each desktop is descri
 
 ## Limits
 
-- **PDF:** scanned pages, signed files and nested forms are not translated. A long translation has to fit in the space of the original; if it cannot stay readable, the file is rejected. Tables keep their columns but are not laid out again.
+- **PDF:** signed files and nested forms are not translated. Pages without text, such as scanned ones and those with drawn letters ("Microsoft Print to PDF"), go through the text recognition: it takes a few seconds per page, can misread a word, and leaves out the numbers of footnotes and text that stands on its side. A long translation has to fit in the space of the original; if it cannot stay readable, the file is rejected. Tables keep their columns but are not laid out again.
 - **PDF in Chinese, Japanese or Korean:** Linux needs the font Noto Sans CJK (`sudo apt install fonts-noto-cjk` or `sudo pacman -S noto-fonts-cjk`). The app tells you before the translation if it is missing.
 - **PDF in Arabic:** the text has joined letters and no vowel marks. Columns stay in their order.
 - **Word and PowerPoint:** the result also depends on the fonts and the program that opens it.
-- **Text in images:** Linux reads English, German, French, Czech, Italian and Japanese. Windows reads the languages whose text recognition is installed.
+- **Text in images and scanned PDFs:** Linux reads English, German, French, Czech, Italian and Japanese. Windows reads the languages whose text recognition is installed.
 
 ## Privacy
 

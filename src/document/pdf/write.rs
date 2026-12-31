@@ -24,9 +24,10 @@ pub(super) struct Turned {
 }
 
 impl Turned {
-    /// Reads the page before anything on it changes, and moves the bullets.
+    /// Reads the page before anything on it changes, and moves the bullets. On a picture of a
+    /// page there are only the walls of tables, and bullets stay where they are.
     pub(super) fn new(
-        page: &PdfPage<'_>,
+        place: std::result::Result<&PdfPage<'_>, &[[f32; 4]]>,
         source: &Source,
         translated: &Translated,
         check: &mut impl FnMut() -> Result<()>,
@@ -50,11 +51,14 @@ impl Turned {
         if !rtl::contains(&texts) && !source.places.iter().any(|place| place.right) {
             return Ok(out);
         }
-        let objects: Vec<[f32; 4]> = page
-            .objects()
-            .iter()
-            .map(|object| Ok(sides(object.bounds()?.to_rect())))
-            .collect::<Result<_>>()?;
+        let objects: Vec<[f32; 4]> = match place {
+            Ok(page) => page
+                .objects()
+                .iter()
+                .map(|object| Ok(sides(object.bounds()?.to_rect())))
+                .collect::<Result<_>>()?,
+            Err(walls) => walls.to_vec(),
+        };
         let mut used = HashSet::new();
         // Seen in the direction of the original, for each of the two.
         for source_right in [false, true] {
@@ -74,10 +78,11 @@ impl Turned {
                 }
                 let own: Vec<_> = boxes(g).collect();
                 let bullet = bullet(source, &objects, own[0], source_right);
+                let bullet = bullet.filter(|_| place.is_ok());
                 let bullet = bullet.filter(|bullet| used.insert(bullet.objects[0]));
                 let item = bullet.is_some();
                 let mut fields = paragraphs::fields(&own, item, &prose, &lines, &objects, edge);
-                if let Some(bullet) = bullet {
+                if let (Ok(page), Some(bullet)) = (place, bullet) {
                     let away = fields[0].right - bullet.right;
                     let away = if source_right { -away } else { away };
                     for n in bullet.objects {
@@ -505,7 +510,9 @@ impl<'a, 'd> Writer<'a, 'd> {
         room: Room,
     ) -> Result<Vec<PdfPageTextObject<'d>>> {
         let mut runs: Vec<(PdfFontToken, String, f32)> = Vec::new();
-        if local {
+        if let Some(font) = style.original_font.filter(|_| !local) {
+            runs.push((font, text.to_owned(), 0.));
+        } else {
             for c in text.chars() {
                 let (token, widths) = self.fonts.of(style, c).context(
                     "The local PDF font does not contain all characters of the target language.",
@@ -517,8 +524,6 @@ impl<'a, 'd> Writer<'a, 'd> {
                 run.1.push(c);
                 run.2 += widths.get(&c).unwrap_or(&0.) * style.size.value;
             }
-        } else {
-            runs.push((style.original_font, text.to_owned(), 0.));
         }
         let mut objects = Vec::new();
         for (font, text, _) in &runs {

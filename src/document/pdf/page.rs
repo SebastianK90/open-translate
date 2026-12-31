@@ -21,7 +21,8 @@ pub(super) struct Style {
     pub bold: bool,
     pub matrix: PdfMatrix,
     pub size: PdfPoints,
-    pub original_font: PdfFontToken,
+    /// `None` for text that is not in the document but only in a picture.
+    pub original_font: Option<PdfFontToken>,
     pub local_font: PathBuf,
     pub fill: PdfColor,
     pub stroke: PdfColor,
@@ -74,6 +75,10 @@ impl Source {
         find_marks(&mut places);
         let graphics = Graphics::read(page);
         find_directions(&mut places, &graphics);
+        Ok(Self::new(styles, places, &graphics))
+    }
+
+    pub(super) fn new(styles: Vec<Style>, places: Vec<Place>, graphics: &Graphics) -> Self {
         let reading: Vec<Piece> = places
             .iter()
             .map(|place| match place.right {
@@ -81,13 +86,13 @@ impl Source {
                 false => place.piece.clone(),
             })
             .collect();
-        let groups = groups(&graphics, &places, &reading);
-        Ok(Self {
+        let groups = groups(graphics, &places, &reading);
+        Self {
             styles,
             places,
             reading,
             groups,
-        })
+        }
     }
 
     pub(super) fn text(&self, g: usize) -> String {
@@ -234,7 +239,7 @@ fn parts(
             members,
             matrix,
             size,
-            original_font: font.token(),
+            original_font: Some(font.token()),
             local_font,
             fill: text.fill_color()?,
             stroke: text.stroke_color()?,
@@ -246,11 +251,11 @@ fn parts(
 }
 
 /// Graphics that tell how the text beside them belongs together, as [left, bottom, right, top].
-struct Graphics {
+pub(super) struct Graphics {
     /// Thin vertical lines are table cell borders: text does not join across them.
-    walls: Vec<[f32; 4]>,
+    pub walls: Vec<[f32; 4]>,
     /// Small ones can be drawn list bullets.
-    marks: Vec<[f32; 4]>,
+    pub marks: Vec<[f32; 4]>,
 }
 
 impl Graphics {
@@ -320,7 +325,7 @@ const PLAIN: &str = "0123456789+-−";
 const MARKS: [&str; 2] = ["⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻", "₀₁₂₃₄₅₆₇₈₉₊₋₋"];
 
 /// The raised (0) or lowered (1) characters for a number with its signs.
-fn as_mark(text: &str, kind: usize) -> Option<String> {
+pub(super) fn as_mark(text: &str, kind: usize) -> Option<String> {
     let text = text.trim();
     let mark = |c| {
         let place = PLAIN.chars().position(|plain| plain == c)?;

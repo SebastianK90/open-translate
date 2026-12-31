@@ -6,6 +6,9 @@ pub(super) const REQUEST: u8 = 2;
 pub(super) const RESPONSE: u8 = 3;
 pub(super) const OUTPUT: u8 = 4;
 pub(super) const FAILURE: u8 = 5;
+/// A page without text goes out as a picture, and its words or an error come back.
+pub(super) const PICTURE: u8 = 6;
+pub(super) const WORDS: u8 = 7;
 pub(super) struct Frame {
     pub kind: u8,
     pub bytes: Vec<u8>,
@@ -21,6 +24,8 @@ pub(super) fn read(reader: &mut impl Read, allowed: &[u8]) -> Result<Frame> {
         REQUEST | RESPONSE => crate::document::MAX_TRANSLATION_BYTES,
         OUTPUT => 128 * 1024 * 1024,
         FAILURE => 2048,
+        PICTURE => crate::document::scan::MAX_PIXELS + 8,
+        WORDS => 16 * 1024 * 1024,
         _ => 0,
     };
     ensure!(
@@ -49,6 +54,7 @@ mod tests {
             [REQUEST, 0, 0, 0, 0],
             [INPUT, 1, 0, 0, 0],
             [REQUEST, 33, 78, 0, 0],
+            [PICTURE, 1, 0, 0, 0],
         ] {
             assert!(read(&mut bytes.as_slice(), &[REQUEST, OUTPUT, FAILURE]).is_err());
         }

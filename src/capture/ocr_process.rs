@@ -32,6 +32,7 @@ pub(super) fn run(
     input: &[u8],
     timeout: Duration,
     limit: usize,
+    check: &mut dyn FnMut() -> Result<()>,
 ) -> Result<Vec<u8>> {
     let started = Instant::now();
     command
@@ -74,6 +75,7 @@ pub(super) fn run(
             let mut output = None;
             let mut status = None;
             loop {
+                check()?;
                 if let Ok(result) = input_rx.try_recv() {
                     result?;
                     written = true;
@@ -115,6 +117,9 @@ mod tests {
         let mut command = Command::new("sh");
         command.args(["-c", script]);
         command
+    }
+    fn run(command: Command, input: &[u8], timeout: Duration, limit: usize) -> Result<Vec<u8>> {
+        super::run(command, input, timeout, limit, &mut || Ok(()))
     }
     #[test]
     fn concurrent_pipes_do_not_deadlock() {

@@ -7,6 +7,7 @@ mod office_security;
 pub mod pdf;
 pub(crate) mod pdf_worker;
 mod rtl;
+pub mod scan;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_EXPANDED: u64 = 128 * 1024 * 1024;
 const MAX_XML_NODES: usize = 250_000;
@@ -70,19 +71,26 @@ pub fn translate(
     extension: &str,
     translator: impl FnMut(&str) -> Result<String>,
 ) -> Result<Vec<u8>> {
-    translate_cancellable(bytes, extension, translator, &mut || Ok(()))
+    translate_cancellable(
+        bytes,
+        extension,
+        translator,
+        &mut |_| Ok(Vec::new()),
+        &mut || Ok(()),
+    )
 }
 
 pub fn translate_cancellable(
     bytes: Vec<u8>,
     extension: &str,
     mut translator: impl FnMut(&str) -> Result<String>,
+    reader: &mut scan::Reader,
     check: &mut impl FnMut() -> Result<()>,
 ) -> Result<Vec<u8>> {
     check()?;
     ensure!(bytes.len() <= MAX_BYTES, "Up to 32 MB per document.");
     match extension {
-        "pdf" => pdf_worker::translate(bytes, translator, check),
+        "pdf" => pdf_worker::translate(bytes, translator, reader, check),
         "docx" | "pptx" => office(bytes, extension, &mut translator, check),
         _ => bail!("Choose a PDF, DOCX or PPTX file."),
     }

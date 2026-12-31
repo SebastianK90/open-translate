@@ -12,10 +12,11 @@ mod page;
 mod paragraphs;
 #[cfg(all(test, target_os = "linux"))]
 mod pictures;
+mod scan;
 mod texts;
 mod truetype;
 mod write;
-use super::rtl;
+use super::{rtl, scan::Reader};
 #[cfg(target_os = "linux")]
 pub use fonts::bundled_fonts;
 pub use fonts::has_east_asian_font;
@@ -29,11 +30,12 @@ pub fn translate(
     bytes: Vec<u8>,
     translator: impl FnMut(&str) -> Result<String>,
 ) -> Result<Vec<u8>> {
-    translate_cancellable(bytes, translator, &mut || Ok(()))
+    translate_cancellable(bytes, translator, &mut |_| Ok(Vec::new()), &mut || Ok(()))
 }
 pub fn translate_cancellable(
     mut bytes: Vec<u8>,
     mut translator: impl FnMut(&str) -> Result<String>,
+    reader: &mut Reader,
     check: &mut impl FnMut() -> Result<()>,
 ) -> Result<Vec<u8>> {
     check()?;
@@ -51,7 +53,7 @@ pub fn translate_cancellable(
         document.pages().len() <= 500,
         "The PDF has more than 500 pages."
     );
-    let mut fonts = fonts::Fonts::load(&mut document, check)?;
+    let mut fonts = fonts::Fonts::default();
     let mut work = Work::default();
     for index in 0..document.pages().len() {
         translate_page(
@@ -60,13 +62,15 @@ pub fn translate_cancellable(
             &mut fonts,
             &mut work,
             &mut translator,
+            reader,
             check,
         )?;
     }
-    ensure!(
-        work.translated > 0,
-        "The PDF contains no editable text. Scanned PDFs need layout OCR and are not supported yet."
-    );
+    if work.translated == 0 {
+        // Why no text was found, if there is a reason.
+        let none = "No text to translate was found in the PDF.".to_owned();
+        anyhow::bail!(work.unread.unwrap_or(none));
+    }
     Ok(document.save_to_bytes()?)
 }
 
@@ -78,6 +82,8 @@ struct Work {
     keep: keep::Work,
     /// Paragraphs that went to the translator.
     translated: usize,
+    /// Why the text of a picture could not be read.
+    unread: Option<String>,
 }
 
 fn translate_page(
@@ -86,43 +92,73 @@ fn translate_page(
     fonts: &mut fonts::Fonts,
     work: &mut Work,
     translator: &mut impl FnMut(&str) -> Result<String>,
+    reader: &mut Reader,
     check: &mut impl FnMut() -> Result<()>,
 ) -> Result<()> {
-    let mut page = document.pages().get(index)?;
+    let page = document.pages().get(index)?;
     check()?;
-    // Write the page content once, not after each of possibly thousands of object edits.
-    page.set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
+    let mut units = layout::plan_page(&page, &mut work.layout, check)?;
+    let scan = scan::Covers::read(&page, &mut units, reader, &mut work.unread)?;
     // Do not silently return a partly translated page containing Form XObjects.
     ensure!(
-        !page
-            .objects()
-            .iter()
-            .any(|o| o.as_x_object_form_object().is_some()),
+        scan.is_some()
+            || !page
+                .objects()
+                .iter()
+                .any(|o| o.as_x_object_form_object().is_some()),
         "The PDF contains nested form objects; lossless editing is not supported yet."
     );
-    let units = layout::plan_page(&page, &mut work.layout, check)?;
-    // A page without editable text (a picture, a scanned page, text kept only in
-    // annotations) stays as it is. Only a document with no such text at all fails.
-    if units.is_empty() {
-        return Ok(());
+    // A page without editable text (a picture, text kept only in annotations) stays as it is.
+    // Only a document with no such text at all fails.
+    if !units.is_empty() {
+        work.spans += units.iter().map(|unit| unit.spans.len()).sum::<usize>();
+        ensure!(work.spans <= 100_000, "Document too large.");
+        let source = page::Source::read(&page, units, check)?;
+        let links = links::read(&page, &source, check)?;
+        drop(page);
+        let text = (source, links, None);
+        translate_text(document, index, text, fonts, work, translator, check)?;
     }
-    work.spans += units.iter().map(|unit| unit.spans.len()).sum::<usize>();
-    ensure!(work.spans <= 100_000, "Document too large.");
-    let mut source = page::Source::read(&page, units, check)?;
-    let mut links = links::read(&page, &source, check)?;
+    if let Some((source, covers)) = scan {
+        let text = (source, Vec::new(), Some(covers));
+        translate_text(document, index, text, fonts, work, translator, check)?;
+    }
+    Ok(())
+}
+
+/// Translates the text of a page and sets it: real text with its links, or that of a picture.
+fn translate_text(
+    document: &mut PdfDocument<'_>,
+    index: PdfPageIndex,
+    (mut source, mut links, covers): (page::Source, Vec<links::Link>, Option<scan::Covers>),
+    fonts: &mut fonts::Fonts,
+    work: &mut Work,
+    translator: &mut impl FnMut(&str) -> Result<String>,
+    check: &mut impl FnMut() -> Result<()>,
+) -> Result<()> {
     let mut translated = texts::translate(&source, &mut links, translator, check)?;
     work.translated += translated.count;
     // An unchanged page is not written at all.
     if translated.texts.iter().all(Option::is_none) {
         return Ok(());
     }
-    let turned = write::Turned::new(&page, &source, &translated, check)?;
+    let mut page = document.pages().get(index)?;
+    // Write the page content once, not after each of possibly thousands of object edits.
+    page.set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
+    let place = covers
+        .as_ref()
+        .map_or(Ok(&page), |covers| Err(covers.walls()));
+    let turned = write::Turned::new(place, &source, &translated, check)?;
     let texts: String = translated
         .texts
         .iter()
         .flatten()
         .map(String::as_str)
         .collect();
+    for style in &source.styles {
+        check()?;
+        fonts.add(document, &style.local_font)?;
+    }
     for bold in [false, true] {
         let written = written(&source, &translated, bold);
         fonts.complete(document, bold, &source.styles, &written, &texts, check)?;
@@ -134,8 +170,11 @@ fn translate_page(
             *text = page::without_missing_marks(text, has);
         }
     }
-    let original = keep::Original::new(document, index)?;
     let again = type3_units(&mut source, fonts);
+    let count = page.objects().len();
+    if let Some(covers) = &covers {
+        covers.write(document, &mut page, &mut source, &translated.texts)?;
+    }
     let mut writer = write::Writer {
         document,
         fonts,
@@ -147,6 +186,12 @@ fn translate_page(
     };
     writer.write(&mut page, &again, check)?;
     let moves = writer.moves;
+    if let Some(covers) = &covers {
+        covers.turn(&page, count)?;
+        // Everything new lies above the page, which itself stays as it is.
+        return Ok(page.regenerate_content()?);
+    }
+    let original = keep::Original::new(document, index)?;
     links::remove_underlines(&mut page, &source, &links, &translated)?;
     links::place(&mut page, &links, moves)?;
     original.write(document, index, &mut page, &mut work.keep, check)
@@ -596,6 +641,94 @@ mod tests {
         // Windows fonts extract the space as a no-break space.
         let body = read.pages().get(1)?.text()?.all().replace('\u{a0}', " ");
         assert!(body.contains("Hello world"), "{body:?}");
+        Ok(())
+    }
+
+    /// A scanned page with hidden text, and one whose letters are drawn.
+    #[test]
+    #[ignore = "Requires embedded PDFium and replacement system fonts"]
+    fn pages_without_text_are_read_and_translated() -> Result<()> {
+        let folder = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/pdf/without-text"
+        );
+        let input = std::fs::read(format!("{folder}.pdf"))?;
+        let words = std::fs::read(format!("{folder}.json"))?;
+        let words: Vec<crate::document::scan::Lines> = serde_json::from_slice(&words)?;
+        let mut pages = words.into_iter();
+        let mut texts = Vec::new();
+        let output = translate_cancellable(
+            input.clone(),
+            |text| {
+                texts.push(text.to_owned());
+                Ok(text.replace("Miete", "Rent"))
+            },
+            &mut |_| Ok(pages.next().unwrap()),
+            &mut || Ok(()),
+        )?;
+        // The footnote, the bullets and the borders of the table are not part of any text. The
+        // edge of a colored area is read as an "f" once.
+        for page in texts.chunks(texts.len() / 2) {
+            let mut page: Vec<&str> = page.iter().map(|t| t.trim_start_matches("f ")).collect();
+            page.sort_unstable();
+            assert_eq!(
+                page,
+                [
+                    "Betrag",
+                    "Die Wohnung liegt im zweiten Obergeschoss und hat eine Größe von 74 Quadratmetern. Zu ihr gehört ein Kellerraum mit eigenem Schloss, den der Mieter allein benutzt.",
+                    "Die monatliche Miete beträgt 890 Euro. Sie ist spätestens am dritten Werktag eines Monats zu überweisen. Nebenkosten werden einmal im Jahr abgerechnet.",
+                    "Haustiere sind nach Absprache erlaubt.",
+                    "Heizung",
+                    "Kaltmiete",
+                    "Mietvertrag",
+                    "Posten",
+                    "Schlüssel für den Keller und den Briefkasten im Hof",
+                    "Schlüssel für die Haustür",
+                    "§ 2 Miete",
+                ]
+            );
+        }
+        let output = library()?.load_pdf_from_byte_vec(output, None)?;
+        let (scanned, drawn) = (output.pages().get(0)?, output.pages().get(1)?);
+        // The hidden text stays, and only what has changed is written.
+        let text = scanned.text()?.all().replace('\u{a0}', " ");
+        assert!(
+            text.contains("Mietvertrag") && text.contains("§ 2 Rent"),
+            "{text}"
+        );
+        let text = drawn.text()?.all().replace('\u{a0}', " ");
+        assert!(
+            !text.contains("Mietvertrag") && text.contains("§ 2 Rent"),
+            "{text}"
+        );
+
+        // Without words the document says why, and with other text the page stays as it is.
+        let fails = |input| {
+            let mut fail = |_| anyhow::bail!("No language is installed.");
+            translate_cancellable(
+                input,
+                |text| Ok(text.to_uppercase()),
+                &mut fail,
+                &mut || Ok(()),
+            )
+        };
+        let error = fails(input.clone()).unwrap_err().to_string();
+        assert_eq!(error, "No language is installed.");
+        let mut both = library()?.load_pdf_from_byte_vec(input, None)?;
+        let font = both.fonts_mut().helvetica();
+        both.pages_mut()
+            .create_page_at_end(PdfPagePaperSize::a4())?
+            .objects_mut()
+            .create_text_object(
+                PdfPoints::new(50.),
+                PdfPoints::new(700.),
+                "Hallo",
+                font,
+                PdfPoints::new(18.),
+            )?;
+        let output = library()?.load_pdf_from_byte_vec(fails(both.save_to_bytes()?)?, None)?;
+        assert_eq!(output.pages().get(0)?.text()?.all().trim(), "Mietvertrag");
+        assert_eq!(output.pages().get(2)?.text()?.all().trim(), "HALLO");
         Ok(())
     }
 
