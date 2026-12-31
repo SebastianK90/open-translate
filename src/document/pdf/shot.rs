@@ -455,9 +455,14 @@ impl Shot {
                 })
                 .collect();
             if let Some([red, green, blue]) = middle(&paper) {
-                for y in top.saturating_sub(1)..(bottom + 1).min(height) {
-                    // Its underline can be a little longer.
-                    for x in left.saturating_sub(2)..(right + 3).min(width) {
+                // Its underline can be a little longer.
+                for x in left.saturating_sub(2)..(right + 3).min(width) {
+                    let dark = |y: &usize| ink[y * width + x];
+                    // Not the end of a letter in the line above.
+                    let first = top.saturating_sub(1);
+                    let own = top + (bottom - top) / 4;
+                    let first = (first..own).find(|y| !dark(&first) || !dark(y));
+                    for y in first.unwrap_or(top + 1)..(bottom + 1).min(height) {
                         let at = y * width + x;
                         let line = 4 * y > top + 3 * bottom;
                         // The blurred edge, but not of a letter that touches it.
