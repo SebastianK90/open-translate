@@ -13,6 +13,7 @@ mod paragraphs;
 #[cfg(all(test, target_os = "linux"))]
 mod pictures;
 mod scan;
+mod shot;
 mod texts;
 mod truetype;
 mod write;

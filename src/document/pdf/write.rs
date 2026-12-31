@@ -441,7 +441,17 @@ impl<'a, 'd> Writer<'a, 'd> {
         let group = &source.groups[paragraph.g];
         let tokens = paragraphs::tokens(text, &paragraph.ranges);
         let (width, space) = self.widths(&paragraph, &tokens);
-        let rooms = paragraphs::rooms(&source.reading, group);
+        let mut rooms = paragraphs::rooms(&source.reading, group);
+        // In a narrow table cell the lines may use the blank part behind them.
+        let short =
+            |line: &Vec<usize>| paragraphs::line_text(&source.reading, line).chars().count() < 30;
+        if group.iter().all(short) {
+            for (room, line) in rooms.iter_mut().zip(group) {
+                let last = &source.places[line[line.len() - 1]];
+                let free = last.span.available * paragraph.main.matrix.a();
+                *room = room.max(last.piece.x + free - source.places[line[0]].piece.x);
+            }
+        }
         let (lines, scale) = paragraphs::fill(&tokens, &width, &space, &rooms, SMALLEST);
         let mut objects = Vec::new();
         // Where each token starts, and the baseline of its line.

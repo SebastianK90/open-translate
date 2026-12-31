@@ -8,6 +8,7 @@ use super::{
     page::{Graphics, Place, Source, Style, as_mark, sides},
     paragraphs::{Piece, unspaced},
     rtl,
+    shot::{Color, Drawn, Ink, Shot, median, middle},
 };
 use crate::document::scan::{Lines, MAX_PIXELS, Picture, Reader, Word};
 use anyhow::Result;
@@ -19,315 +20,8 @@ const PIXELS_PER_POINT: f32 = 200. / 72.;
 /// A page with more real text than this is no picture, also if it has a large one.
 const FEW_CHARACTERS: usize = 100;
 
-type Color = [u8; 3];
 /// Areas in one color each, as [left, bottom, right, top].
 type Areas = Vec<([f32; 4], Color)>;
-
-/// The page as it is seen, from the top left corner.
-struct Shot {
-    width: usize,
-    height: usize,
-    /// Four bytes per pixel, the last one unused.
-    pixels: Vec<u8>,
-}
-
-impl Shot {
-    fn at(&self, x: usize, y: usize) -> Color {
-        let at = (y * self.width + x) * 4;
-        [0, 1, 2].map(|color| self.pixels[at + color])
-    }
-
-    /// The colors in an area, which may reach over the edge.
-    fn area(&self, x: [f32; 2], y: [f32; 2]) -> Vec<Color> {
-        let range = |[from, to]: [f32; 2], size: usize| {
-            (from.max(0.) as usize).min(size)..(to.max(0.) as usize).min(size)
-        };
-        let rows = range(y, self.height);
-        rows.flat_map(|y| range(x, self.width).map(move |x| self.at(x, y)))
-            .collect()
-    }
-
-    /// The brightness of all pixels, with pale text as black as any other: the recognition
-    /// takes light gray for paper when there is black text on the page too.
-    fn contrast(&self) -> Vec<u8> {
-        const SIDE: usize = 32;
-        /// Dirt and the noise of a scanner stay below this, and are not made any darker.
-        const NOISE: f32 = 12.;
-        let (columns, rows) = (self.width.div_ceil(SIDE), self.height.div_ceil(SIDE));
-        let light: Vec<u8> = self
-            .pixels
-            .as_chunks()
-            .0
-            .iter()
-            .map(|&[r, g, b, _]| ((u32::from(r) * 3 + u32::from(g) * 6 + u32::from(b)) / 10) as u8)
-            .collect();
-        // For each square of the page the usual brightness, the darkest and the lightest one.
-        let mut squares = Vec::with_capacity(columns * rows);
-        for n in 0..columns * rows {
-            let (left, top) = (n % columns * SIDE, n / columns * SIDE);
-            let lines = (top..(top + SIDE).min(self.height)).map(|y| y * self.width);
-            let lines = lines.map(|y| &light[y + left..y + (left + SIDE).min(self.width)]);
-            let mut values = lines.collect::<Vec<_>>().concat();
-            values.sort_unstable();
-            let share = |percent| f32::from(values[(values.len() - 1) * percent / 100]);
-            squares.push([share(80), share(1), share(99)]);
-        }
-        let around = |n: usize| {
-            let near = |at: usize, count: usize| at.saturating_sub(2)..(at + 3).min(count);
-            let (squares, across) = (&squares, near(n % columns, columns));
-            near(n / columns, rows)
-                .flat_map(move |y| across.clone().map(move |x| squares[y * columns + x][0]))
-        };
-        // The paper, and how far the ink is away from it: darker, or lighter on dark areas.
-        let levels: Vec<[f32; 2]> = (0..columns * rows)
-            .map(|n| {
-                let [usual, dark, light] = squares[n];
-                // A dark square is a letter or a bar with white text on it, not the paper.
-                let lightest = around(n).fold(0., f32::max);
-                let paper = if usual < 0.6 * lightest {
-                    lightest
-                } else {
-                    usual
-                };
-                let ink = (paper - dark).max(light - paper);
-                [paper, (ink - NOISE).max(40.)]
-            })
-            .collect();
-        // Between the middles of the squares there is no step.
-        let share = |at: usize, count: usize| {
-            let at = ((at as f32 + 0.5) / SIDE as f32 - 0.5).clamp(0., count as f32 - 1.);
-            let first = (at as usize).min(count.saturating_sub(2));
-            (first, (first + 1).min(count - 1), at - first as f32)
-        };
-        let mut out = Vec::with_capacity(light.len());
-        for (at, light) in light.iter().enumerate() {
-            let (left, right, x) = share(at % self.width, columns);
-            let (top, bottom, y) = share(at / self.width, rows);
-            let level = |n: usize| {
-                let row = |row: usize| {
-                    levels[row * columns + left][n] * (1. - x)
-                        + levels[row * columns + right][n] * x
-                };
-                row(top) * (1. - y) + row(bottom) * y
-            };
-            let ink = ((level(0) - f32::from(*light)).abs() - NOISE).max(0.) / level(1);
-            out.push(match ink > 0. {
-                true => 255 - (ink.min(1.).powf(0.7) * 255.) as u8,
-                false => 255,
-            });
-        }
-        out
-    }
-
-    /// The color of the paper around a word, unless the word is in a photo.
-    fn paper(&self, word: &Word) -> Option<Color> {
-        let wide = |from: f32, to: f32| [from - 3., to + 3.];
-        let around = self.area(wide(word.left, word.right), wide(word.top, word.bottom));
-        let most = middle(&around)?;
-        let like_most = |c: &Color| distance(*c, most) <= 40;
-        if around.iter().filter(|c| like_most(c)).count() * 2 < around.len() {
-            return None;
-        }
-        // Blurred letters make it darker, which shows. Above and below them is only paper.
-        let x = [word.left, word.right];
-        let mut paper = self.area(x, [word.top - 4., word.top - 1.]);
-        paper.extend(self.area(x, [word.bottom + 2., word.bottom + 5.]));
-        paper.retain(like_most);
-        middle(&paper).or(Some(most))
-    }
-
-    /// Which pixels of a word have ink, in rows.
-    fn dark(&self, word: &Word, paper: Color) -> Vec<Vec<bool>> {
-        let area = self.area([word.left, word.right], [word.top, word.bottom]);
-        let away: Vec<u32> = area.iter().map(|c| distance(*c, paper).into()).collect();
-        let most = away.iter().copied().max().unwrap_or(0).max(1);
-        let dark: Vec<bool> = away.into_iter().map(|away| away * 2 >= most).collect();
-        let width = (word.right as usize)
-            .min(self.width)
-            .saturating_sub(word.left as usize);
-        dark.chunks(width.max(1)).map(<[bool]>::to_vec).collect()
-    }
-
-    /// Fits the sides of a word to its letters, without a line above or below it, which the
-    /// recognition takes for a part of the word. Returns the size of the letters and the line
-    /// that they stand on.
-    fn fit(&self, word: &mut Word) -> Option<(f32, f32)> {
-        let rows = self.dark(word, self.paper(word)?);
-        let line = |row: &usize| {
-            let longest = rows[*row].split(|dark| !dark).map(<[bool]>::len).max();
-            word.text.chars().count() > 2 && longest.unwrap_or(0) * 20 >= rows[*row].len() * 17
-        };
-        let above = (0..rows.len() / 2).rev().find(line);
-        let below = (rows.len() / 2..rows.len()).find(line);
-        let ink: Vec<usize> = rows
-            .iter()
-            .map(|row| row.iter().filter(|dark| **dark).count())
-            .collect();
-        let mut letters = above.map_or(0, |row| row + 1)..below.unwrap_or(rows.len());
-        let first = letters.clone().find(|row| ink[*row] > 0)?;
-        let last = letters.rfind(|row| ink[*row] > 0)?;
-        // Many letters end there, and few go below it.
-        let next = |row: usize| if row < last { ink[row + 1] } else { 0 };
-        let line =
-            (first.midpoint(last)..=last).max_by_key(|row| ink[*row].saturating_sub(next(*row)))?;
-        let top = word.top.max(0.).floor();
-        (word.top, word.bottom) = (top + first as f32, top + last as f32 + 1.);
-        let ink = |column: &usize| rows[first..=last].iter().any(|row| row[*column]);
-        let columns = 0..rows[first].len();
-        let left = word.left.max(0.).floor();
-        word.right = left + columns.clone().rfind(ink)? as f32 + 1.;
-        word.left = left + columns.clone().find(ink)? as f32;
-        let mut letters = word.text.chars().filter(|c| c.is_alphanumeric()).peekable();
-        letters.peek()?;
-        if word.text.contains(unspaced) {
-            let size = (word.bottom - word.top) / 0.92;
-            return Some((size, word.bottom - 0.1 * size));
-        }
-        let line = top + line as f32 + 1.;
-        let height = if letters.any(|c| !LOW.contains(c)) {
-            0.73
-        } else {
-            0.54
-        };
-        Some(((line - word.top) / height, line))
-    }
-
-    /// The color of a word: that of the pixels that differ most from the paper. And how wide
-    /// its strokes are: the pixels with ink and in how many pieces a row cuts them.
-    fn ink(&self, word: &Word, paper: Color) -> Option<Ink> {
-        let mut inside = self.area([word.left, word.right], [word.top, word.bottom]);
-        let most: u32 = inside.iter().map(|c| distance(*c, paper)).max()?.into();
-        inside.retain(|c| u32::from(distance(*c, paper)) * 10 >= most * 9);
-        let rows = self.dark(word, paper);
-        let pixels = rows.iter().flatten().filter(|dark| **dark).count();
-        let pieces = rows.iter().flat_map(|row| row.split(|dark| !dark));
-        let pieces = pieces.filter(|piece| !piece.is_empty()).count();
-        Some(Ink {
-            color: middle(&inside)?,
-            stroke: pixels as f32 / pieces.max(1) as f32,
-        })
-    }
-
-    /// Where the number of a footnote starts that stands raised right behind a word, and how
-    /// many signs that do not touch each other are in front of it. That is none for a word
-    /// that is nothing else.
-    fn raised(&self, word: &Word, y: f32, size: f32) -> Option<(f32, usize)> {
-        let rows = self.dark(word, self.paper(word)?);
-        let line = (y - (0.06 * size).max(1.5) - word.top) as usize;
-        let width = rows.first()?.len();
-        let row = |x: usize| (0..rows.len()).rev().find(|row| rows[*row][x]);
-        let low = |x: &usize| row(*x).is_some_and(|row| row >= line);
-        // The gap behind the last letter on the line, and what comes after it.
-        let start = (0..width).rev().find(low).map_or(0, |x| x + 1);
-        let start = (start..width).find(|x| start == 0 || row(*x).is_none())?;
-        let start = (start..width).find(|x| row(*x).is_some())?;
-        let ink = |row: &usize| rows[*row][start..].contains(&true);
-        let height = (0..rows.len()).rev().find(ink)? + 1 - (0..rows.len()).find(ink)?;
-        // Quotation marks are lower.
-        let ink = |x: usize| row(x).is_some();
-        let signs = (0..start).filter(|x| ink(*x) && (*x == 0 || !ink(x - 1)));
-        (height as f32 >= 0.38 * size).then_some((word.left + start as f32, signs.count()))
-    }
-
-    /// The sides of the only thing in an area if it is a small dot or square.
-    fn bullet(&self, area: &Word, size: f32) -> Option<[f32; 4]> {
-        let rows = self.dark(area, self.paper(area)?);
-        let ink = |row: &usize| rows[*row].contains(&true);
-        let (top, bottom) = ((0..rows.len()).find(ink)?, (0..rows.len()).rfind(ink)? + 1);
-        let ink = |x: &usize| rows.iter().any(|row| row[*x]);
-        let width = rows[0].len();
-        let (left, right) = ((0..width).find(ink)?, (0..width).rfind(ink)? + 1);
-        let (width, height) = (right - left, bottom - top);
-        let dark = rows.iter().flatten().filter(|dark| **dark).count();
-        let dot = width.max(height) as f32 <= 0.62 * size
-            && width.min(height) as f32 >= 0.12 * size
-            && 2 * width.max(height) <= 3 * width.min(height)
-            && 3 * dark >= 2 * width * height;
-        let (x, y) = (area.left.max(0.).floor(), area.top.max(0.).floor());
-        let sides = [left, top, right, bottom].map(|side| side as f32);
-        dot.then(|| [x + sides[0], y + sides[1], x + sides[2], y + sides[3]])
-    }
-
-    /// Vertical lines, such as the borders of table cells, as [left, top, right, bottom].
-    /// They are darker than what is beside them, and longer than letters.
-    fn walls(&self) -> Vec<[f32; 4]> {
-        const BESIDE: usize = 5;
-        const LONG: usize = 50;
-        /// Dirt or a line across.
-        const HIDDEN: usize = 7;
-        let light = |x, y| i32::from(self.at(x, y)[1]);
-        let mut walls: Vec<[f32; 4]> = Vec::new();
-        for x in BESIDE..self.width.saturating_sub(BESIDE) {
-            // Where the line starts and ends.
-            let (mut start, mut end) = (0, 0);
-            for y in 0..=self.height {
-                let line = y < self.height && {
-                    let own = light(x, y) + 40;
-                    own <= light(x - BESIDE, y) && own <= light(x + BESIDE, y)
-                };
-                if line {
-                    if y > end + HIDDEN {
-                        start = y;
-                    }
-                    end = y;
-                } else if (y == end + HIDDEN + 1 || y == self.height) && end - start >= LONG {
-                    let [left, top, bottom] = [x, start, end].map(|side| side as f32);
-                    // The columns of pixels of one line, which can be a little turned.
-                    let same = walls.iter_mut().rev().find(|wall| {
-                        left - wall[2] <= 3. && top <= wall[3] + 9. && wall[1] <= bottom + 9.
-                    });
-                    match same {
-                        Some(wall) => {
-                            (wall[1], wall[3]) = (wall[1].min(top), wall[3].max(bottom));
-                            wall[2] = left;
-                        }
-                        None => walls.push([left, top, left, bottom]),
-                    }
-                }
-            }
-        }
-        walls
-    }
-}
-
-struct Ink {
-    color: Color,
-    /// The width of the strokes in pixels.
-    stroke: f32,
-}
-
-fn distance(a: Color, b: Color) -> u8 {
-    let away = a.iter().zip(b).map(|(a, b)| a.abs_diff(b));
-    away.max().unwrap_or(0)
-}
-
-/// The median of each color. It is needed very often, and counting is faster than sorting.
-fn middle(colors: &[Color]) -> Option<Color> {
-    let mut counts = [[0; 256]; 3];
-    for color in colors {
-        for (counts, value) in counts.iter_mut().zip(color) {
-            counts[usize::from(*value)] += 1;
-        }
-    }
-    let middle = |counts: [usize; 256]| {
-        let mut below = 0;
-        let value = counts.iter().position(|count| {
-            below += count;
-            below > colors.len() / 2
-        });
-        value.map(|value| value as u8)
-    };
-    let [red, green, blue] = counts.map(middle);
-    Some([red?, green?, blue?])
-}
-
-fn median(mut values: Vec<f32>) -> Option<f32> {
-    values.sort_by(f32::total_cmp);
-    values.get(values.len() / 2).copied()
-}
-
-/// The letters that are only about half as high as the others.
-const LOW: &str = "acegmnopqrsuvwxyzавгджзиклмнопрстухцчшщъыьэюяαγεηικμνοπρσςτυχωı";
 
 /// Words side by side in one line, with the size and the baseline of their letters.
 struct Part {
@@ -352,36 +46,6 @@ fn slope(lines: &[Measured]) -> f32 {
     let long = lines.iter().filter(|(words, _)| words.len() >= 5);
     let slopes = long.filter_map(of_line).filter(|slope| slope.abs() < 0.05);
     median(slopes.collect()).unwrap_or(0.)
-}
-
-/// The border of a table cell is read as a letter, or as one more letter of a word.
-fn without_walls(line: &mut Vec<Word>, walls: &[[f32; 4]]) {
-    for word in line.iter_mut() {
-        let (y, middle) = ((word.top + word.bottom) / 2., (word.left + word.right) / 2.);
-        for wall in walls.iter().filter(|w| (w[1]..=w[3]).contains(&y)) {
-            let sign = ['|', '[', ']'];
-            let near = 0.3 * (word.bottom - word.top);
-            if word.right - word.left <= 2. * near && wall[0] <= word.right && wall[2] >= word.left
-            {
-                word.text.clear();
-            } else if (word.left - 2. ..word.left + near).contains(&wall[0]) && wall[0] < middle {
-                word.left = wall[2] + 2.;
-                word.text = word
-                    .text
-                    .strip_prefix(sign)
-                    .unwrap_or(&word.text)
-                    .to_owned();
-            } else if (word.right - near..word.right + 2.).contains(&wall[2]) && wall[2] > middle {
-                word.right = wall[0] - 2.;
-                word.text = word
-                    .text
-                    .strip_suffix(sign)
-                    .unwrap_or(&word.text)
-                    .to_owned();
-            }
-        }
-    }
-    line.retain(|word| !word.text.trim_matches('|').is_empty() && word.right > word.left);
 }
 
 /// The paragraph sign is read as "8", but no digit reaches below the line.
@@ -421,7 +85,7 @@ fn without_mark(text: &str, letters: usize) -> String {
     let near = signs.len().saturating_sub(7).max(1);
     let bracket = (near..signs.len()).find(|n| signs[*n] == '[');
     // The end of the sentence in front of the number, with its quotation marks.
-    let sentence = (near.max(2)..signs.len())
+    let sentence = (near.max(2)..=signs.len())
         .find(|n| ".,;:!?)“”‘’\"".contains(signs[n - 1]) && signs[n - 2].is_alphabetic());
     let sentence = sentence.map(|mut end| {
         let quote = |c: char| "“”‘’\"".contains(c);
@@ -453,10 +117,28 @@ fn parts(
     (mut line, measured): Measured,
     slope: f32,
     shot: &Shot,
-    walls: &[[f32; 4]],
+    drawn: &Drawn,
     marks: &mut Vec<[f32; 4]>,
 ) -> Vec<Part> {
     find_paragraph_signs(&mut line, slope);
+    // What is left of a border.
+    line.retain(|word| {
+        let near = |wall: &[f32; 4]| {
+            wall[0] - 6. < word.right
+                && word.left < wall[2] + 6.
+                && wall[1] < word.bottom
+                && word.top < wall[3]
+        };
+        let dirt = word.text.chars().all(|c| "|[].,:;'‘’`_".contains(c));
+        !(dirt && drawn.walls.iter().any(near))
+    });
+    let border = |word: Option<&Word>| word.is_some_and(|word| word.text == "|");
+    while border(line.last()) {
+        line.pop();
+    }
+    while border(line.first()) {
+        line.remove(0);
+    }
     let Some(size) = median(measured.iter().flatten().map(|m| m.0).collect()) else {
         return Vec::new();
     };
@@ -465,15 +147,19 @@ fn parts(
     let widest = if characters >= 40 { 3. } else { 1.2 };
     let mut parts: Vec<Part> = Vec::new();
     for word in line {
-        // Arabic words come in the order of reading, from right to left.
-        let gap = |last: &Word| (word.left - last.right).max(last.left - word.right);
-        let wall = |last: &Word| {
-            let between = last.left.min(word.left)..last.right.max(word.right);
-            let mut walls = walls
-                .iter()
-                .filter(|w| w[1] < word.bottom && w[3] > word.top);
-            walls.any(|wall| between.contains(&wall[0]))
+        let between = |last: &Word, area: &[f32; 4]| {
+            area[1] < word.bottom
+                && area[3] > word.top
+                && area[2] > last.left.min(word.left)
+                && area[0] < last.right.max(word.right)
         };
+        // Arabic words come in the order of reading, from right to left.
+        let gap = |last: &Word| {
+            let marks = drawn.marks.iter().filter(|mark| between(last, mark));
+            let marks: f32 = marks.map(|mark| mark[2] - mark[0]).sum();
+            (word.left - last.right).max(last.left - word.right) - marks
+        };
+        let wall = |last: &Word| drawn.walls.iter().any(|wall| between(last, wall));
         let joins = |last: &Word| gap(last) <= widest * size && !wall(last);
         match parts.last_mut() {
             Some(part) if joins(&part.words[part.words.len() - 1]) => part.words.push(word),
@@ -596,11 +282,12 @@ impl Covers {
             .render_annotations(false)
             .render_form_data(false);
         let bitmap = page.render_with_config(&config)?;
-        let shot = Shot {
+        let mut shot = Shot {
             width: bitmap.width() as usize,
             height: bitmap.height() as usize,
             pixels: bitmap.as_rgba_bytes(),
         };
+        let drawn = shot.clean();
         let picture = Picture {
             width: shot.width as u32,
             height: shot.height as u32,
@@ -651,7 +338,7 @@ impl Covers {
             });
         }
         let point = |x: f32, y: f32| (x / across, height - y / down);
-        let (source, areas, walls) = source(&shot, lines, point)?;
+        let (source, areas, walls) = source(&shot, &drawn, lines, point)?;
         let covers = Self {
             areas,
             walls,
@@ -757,10 +444,11 @@ fn seen(page: &PdfPage<'_>, units: &mut Vec<Unit>) -> Result<Option<Vec<PdfRect>
 /// The text of the page from its recognized lines. `point` turns pixels into points.
 fn source(
     shot: &Shot,
+    drawn: &Drawn,
     mut lines: Lines,
     point: impl Fn(f32, f32) -> (f32, f32),
 ) -> Result<(Source, Vec<Areas>, Vec<[f32; 4]>)> {
-    let walls = shot.walls();
+    let walls = &drawn.walls;
     // Text that stands on its side stays as it is, like that of other pages.
     lines.retain(|line| {
         let words = line.iter().filter(|word| word.text.chars().count() > 2);
@@ -768,7 +456,6 @@ fn source(
         median(sides.collect()).is_none_or(|wider| wider > 0.)
     });
     let measured = lines.into_iter().map(|mut line| {
-        without_walls(&mut line, &walls);
         let sizes = line.iter_mut().map(|word| shot.fit(word)).collect();
         (line, sizes)
     });
@@ -777,7 +464,7 @@ fn source(
     let mut marks = Vec::new();
     let mut parts: Vec<Part> = lines
         .into_iter()
-        .flat_map(|line| parts(line, slope, shot, &walls, &mut marks))
+        .flat_map(|line| parts(line, slope, shot, drawn, &mut marks))
         .collect();
     let paper = |part: &Part| -> Vec<Option<Color>> {
         part.words.iter().map(|word| shot.paper(word)).collect()
@@ -788,6 +475,7 @@ fn source(
     });
     same_sizes(&mut parts);
     let (mut places, mut covers, mut inks) = (Vec::new(), Vec::new(), Vec::new());
+    let mut ends = Vec::new();
     for part in &parts {
         let paper = paper(part);
         let usual = middle(&paper.iter().copied().flatten().collect::<Vec<_>>());
@@ -817,7 +505,40 @@ fn source(
             let (right, top) = point(right, top.min(word.top) - margin);
             ([left, bottom, right, top], paper[n].unwrap_or(usual))
         };
-        covers.push(words.iter().enumerate().map(area).collect());
+        let mut own: Areas = words.iter().enumerate().map(area).collect();
+        let last = words.iter().max_by(|a, b| a.right.total_cmp(&b.right));
+        let last = last.unwrap_or(&words[0]);
+        let line = part.y + slope * (last.left - words[0].left);
+        // The numbers of footnotes, also when nothing stands behind them, and underlines.
+        let mark = |mark: &&[f32; 4]| {
+            mark[0] < last.right + 0.8 * part.size
+                && mark[2] > words[0].left
+                && mark[1] < line
+                && mark[3] > line - part.size
+        };
+        let mut more: Vec<[f32; 4]> = drawn.marks.iter().filter(mark).copied().collect();
+        // Borders of tables are longer than the text.
+        let underline = |rule: &&[f32; 4]| {
+            rule[0] > words[0].left - 0.3 * part.size
+                && rule[2] < last.right + 0.3 * part.size
+                && (-0.2..0.6).contains(&((rule[1] - line) / part.size))
+        };
+        more.extend(drawn.rules.iter().filter(underline));
+        let rest = shot.rest(last, line, part.size);
+        let wall = |left: f32, right: f32| walls.iter().any(|w| left < w[2] && w[0] < right);
+        let rest = rest.filter(|(_, right, _)| !wall(last.right, *right));
+        if let Some((left, right, true)) = rest {
+            more.push([left, line - 1.05 * part.size, right, line + 0.2 * part.size]);
+        }
+        own.extend(more.iter().map(|&[left, top, right, bottom]| {
+            let ((left, bottom), (right, top)) =
+                (point(left - 1., bottom + 1.), point(right + 1., top - 1.));
+            ([left, bottom, right, top], usual)
+        }));
+        covers.push(own);
+        // Text that has not been read stays, and the translation ends in front of it.
+        let end = rest.filter(|rest| !rest.2);
+        ends.push(end.map(|(left, ..)| point(left, 0.).0));
         let ink = words.iter().zip(&paper);
         let ink = ink.filter_map(|(word, paper)| shot.ink(word, paper.unwrap_or(usual)));
         let ink: Vec<Ink> = ink.collect();
@@ -871,6 +592,7 @@ fn source(
             .iter()
             .filter(|w| w[0] >= own.right && (w[1]..=w[2]).contains(&own.y));
         let beside = beside.map(|p| p.x).chain(walls.map(|wall| wall[0]));
+        let beside = beside.chain(ends[i]);
         let free = beside.map(|x| x - 0.4 * own.size).fold(edge, f32::min);
         places[i].span.available = (free - own.x).max(places[i].span.width);
     }
@@ -934,6 +656,7 @@ mod tests {
             ("Vaterland).Z2]", 11, "Vaterland)."),
             ("Metern.!!", 7, "Metern."),
             ("Metern.)", 7, "Metern."),
+            ("Metern.", 7, "Metern."),
             ("Art.‘Z&", 4, "Art.‘"),
             ("auf]", 4, "auf"),
             ("357.684121", 7, "357.684"),
@@ -948,34 +671,5 @@ mod tests {
         ] {
             assert_eq!(without_mark(read, letters), word, "{read}");
         }
-    }
-
-    /// Light gray letters beside black ones, on noisy paper, and white ones on a dark bar.
-    #[test]
-    fn pale_letters_become_as_dark_as_black_ones() {
-        let (width, height) = (320, 320);
-        let color = |x: usize, y: usize| -> u8 {
-            let letter = x % 16 < 3 && y % 32 < 20;
-            match y {
-                0..96 if letter => 0,
-                96..192 if letter => 205,
-                224..288 if letter => 255,
-                224..288 => 60,
-                _ => 250 - (x * 7 + y * 13) as u8 % 9,
-            }
-        };
-        let pixels = (0..width * height).flat_map(|at| [color(at % width, at / width); 4]);
-        let shot = Shot {
-            width,
-            height,
-            pixels: pixels.collect(),
-        };
-        let grey = shot.contrast();
-        let at = |x: usize, y: usize| grey[y * width + x];
-        for (y, letter, paper) in [(40, 0..60, 230..=255), (136, 0..60, 230..=255)] {
-            assert!(letter.contains(&at(161, y)), "{y}: {}", at(161, y));
-            assert!(paper.contains(&at(169, y)), "{y}: {}", at(169, y));
-        }
-        assert!(at(161, 260).abs_diff(at(169, 260)) > 150);
     }
 }

@@ -133,7 +133,8 @@ pub(super) fn paragraphs(
         b.2.total_cmp(&a.2).then(a.0.total_cmp(&b.0))
     });
     // The next line continues a paragraph when it starts at the same left edge right
-    // below a full prose line. Short lines (table cells, headings) end a paragraph.
+    // below a full prose line. Short lines (table cells, headings) end a paragraph, unless
+    // the words show that they go on.
     let mut result: Vec<(Paragraph, f32, f32, usize)> = Vec::new();
     for line in lines {
         let (left, right, y, size, chars) = metrics(&line);
@@ -149,8 +150,11 @@ pub(super) fn paragraphs(
                     && last_y > y
                     && last_y - y <= 1.8 * size
                     && (left - *start).abs() <= 2.0 * size
-                    && last_chars >= 20
-                    && last_right >= *end - 6.0 * size
+                    && (last_chars >= 20 && last_right >= *end - 6.0 * size
+                        || goes_on(
+                            &line_text(pieces, paragraph.last().unwrap()),
+                            &line_text(pieces, &line),
+                        ))
                     && *total + chars <= 4_000
             });
         match open {
@@ -166,6 +170,19 @@ pub(super) fn paragraphs(
         .into_iter()
         .map(|(paragraph, ..)| paragraph)
         .collect()
+}
+
+/// Whether the words of a short line go on in the next one, as in a narrow table cell:
+/// "Development of the / population", "Regierungs- / form" or "Staats- und / Regierungsform".
+fn goes_on(line: &str, next: &str) -> bool {
+    let (line, next) = (line.trim(), next.trim());
+    let cut = |word: &str| {
+        let word = word.strip_suffix('-');
+        word.is_some_and(|word| word.ends_with(char::is_alphabetic))
+    };
+    let lower = |text: &str| text.starts_with(char::is_lowercase);
+    line.split_whitespace().rev().take(2).any(cut)
+        || lower(next) && !lower(line) && !line.ends_with(['.', ',', ';', ':', '!', '?'])
 }
 
 /// A list bullet: one mark such as "▪" or "–" on its own, before the item text. Word uses
@@ -1268,6 +1285,38 @@ mod tests {
             text(&pieces, &paragraphs(&pieces, &[], &[])[0]),
             "Die Volksfront ist eine Oppositionspartei."
         );
+    }
+    #[test]
+    fn the_short_lines_of_a_table_cell_are_joined_when_the_words_go_on() {
+        let cell = |lines: [&str; 2]| {
+            let pieces = [
+                piece(lines[0], 50., 700., 10.),
+                piece(lines[1], 50., 688., 10.),
+            ];
+            let found = paragraphs(&pieces, &[], &[]);
+            found.iter().map(|p| text(&pieces, p)).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            cell(["Bevölkerungs-", "entwicklung"]),
+            ["Bevölkerungsentwicklung"]
+        );
+        assert_eq!(
+            cell(["Staats- und", "Regierungsform"]),
+            ["Staats- und Regierungsform"]
+        );
+        assert_eq!(
+            cell(["233 Einwohner pro", "km²"]),
+            ["233 Einwohner pro km²"]
+        );
+        for apart in [
+            ["Preis", "Menge"],
+            ["apples", "bananas"],
+            ["Bundespräsident", "Frank Weber"],
+            ["Siehe:", "a) Bild"],
+            ["1990 -", "Ende"],
+        ] {
+            assert_eq!(cell(apart), apart);
+        }
     }
     #[test]
     fn lines_beside_a_picture_keep_their_width_and_the_last_line_may_grow() {
