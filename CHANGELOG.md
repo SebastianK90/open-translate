@@ -5,6 +5,7 @@
 - PDF: pages without text are translated too, such as scanned ones and those whose letters are only drawn, as in files from "Microsoft Print to PDF". The app reads the words from a picture of the page on this computer and sets the translation in their place, with its size, color and bold headings. It also reads pale text. Several pages are read at the same time.
 - PDF: a scanned page with hidden text for searching shows its translation. It was reported as translated but looked like before.
 - PDF: a page whose whole content is a nested form is read in the same way. It was refused before.
+- Linux: a single message of another program can no longer cut the app off from D-Bus or fill its memory (RUSTSEC-2026-0740 in zbus).
 
 ## 0.1.73 — 2026-12-29
 
