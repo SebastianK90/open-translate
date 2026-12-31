@@ -3,13 +3,22 @@ on: [push]
 permissions:
   contents: read
 jobs:
-  windows:
+  english:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - shell: powershell
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          powershell -NoProfile -ExecutionPolicy Bypass -File tmp-ocr/ocr.ps1 en-US
+  german:
+    runs-on: windows-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - shell: powershell
         run: |
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
           Add-WindowsCapability -Online -Name 'Language.OCR~~~de-DE~0.0.1.0' | Out-String
-          powershell -NoProfile -ExecutionPolicy Bypass -File tmp-ocr/ocr.ps1
+          powershell -NoProfile -ExecutionPolicy Bypass -File tmp-ocr/ocr.ps1 de-DE

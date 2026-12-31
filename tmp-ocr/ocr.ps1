@@ -14,7 +14,7 @@ function Load($path) {
   Await ($d.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
 }
 foreach ($file in Get-ChildItem $PSScriptRoot -Filter *.png) {
-  foreach ($tag in 'de-DE', 'en-US') {
+  foreach ($tag in $args) {
     $e = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new($tag))
     if (-not $e) { "no engine $tag"; continue }
     $path = $file.FullName
