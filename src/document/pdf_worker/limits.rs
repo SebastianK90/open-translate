@@ -474,7 +474,7 @@ mod tests {
         assert_eq!(observed.BasicLimitInformation.ActiveProcessLimit, 1);
         assert_eq!(
             observed.BasicLimitInformation.PerProcessUserTimeLimit,
-            600_000_000
+            CPU_SECONDS as i64 * 10_000_000
         );
         assert_eq!(
             observed.BasicLimitInformation.LimitFlags,
