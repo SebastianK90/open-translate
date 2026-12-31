@@ -18,7 +18,7 @@ foreach ($file in Get-ChildItem $PSScriptRoot -Filter *.png) {
     $e = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new($tag))
     if (-not $e) { "no engine $tag"; continue }
     $path = $file.FullName
-    foreach ($pass in 1, 2, 3) {
+    foreach ($pass in 1) {
       $b = Load $path
       $w = [Diagnostics.Stopwatch]::StartNew()
       $r = Await ($e.RecognizeAsync($b)) ([Windows.Media.Ocr.OcrResult])
