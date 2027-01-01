@@ -6,7 +6,7 @@
 - PDF: the short lines of a narrow table cell are translated as one text when the words go on in the next line, as in "Regierungs-" and "form". They were translated one by one.
 - PDF: a scanned page with hidden text for searching shows its translation. It was reported as translated but looked like before.
 - PDF: a page whose whole content is a nested form is read in the same way. It was refused before.
-- Linux: a single message of another program can no longer cut the app off from D-Bus or fill its memory (RUSTSEC-2026-0740 in zbus).
+- Linux: another program can no longer cut the app off from D-Bus, fill its memory or make it stop answering there (RUSTSEC-2026-0740 and RUSTSEC-2026-0752 in zbus).
 
 ## 0.1.73 — 2026-12-29
 
