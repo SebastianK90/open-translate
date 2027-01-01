@@ -226,6 +226,26 @@ impl Part {
     }
 }
 
+/// Joins two lines when only the number of a footnote stood between them. The gap that it
+/// leaves is as wide as one between two columns.
+fn join(lines: &mut Lines, marks: &[[f32; 4]]) {
+    for &[left, top, right, bottom] in marks {
+        let high = bottom - top;
+        let level = |word: &Word| 2. * (word.bottom.min(bottom) - word.top.max(top)) >= high;
+        let ends = |word: &Word| level(word) && (left - word.right).abs() <= 0.5 * high;
+        let goes_on = |word: &Word| level(word) && (-2.0..=high).contains(&(word.left - right));
+        let line = lines.iter().position(|l| l.last().is_some_and(ends));
+        let next = lines.iter().position(|l| l.first().is_some_and(goes_on));
+        if let (Some(line), Some(next)) = (line, next)
+            && line != next
+        {
+            let words = std::mem::take(&mut lines[next]);
+            lines[line].extend(words);
+        }
+    }
+    lines.retain(|line| !line.is_empty());
+}
+
 /// Lines of one text differ a little in the measured size. They get the one in the middle.
 fn same_sizes(parts: &mut [Part]) {
     let sizes: Vec<f32> = parts.iter().map(|part| part.size).collect();
@@ -455,6 +475,7 @@ fn source(
         let sides = words.map(|word| (word.right - word.left) - (word.bottom - word.top));
         median(sides.collect()).is_none_or(|wider| wider > 0.)
     });
+    join(&mut lines, &drawn.marks);
     let measured = lines.into_iter().map(|mut line| {
         let sizes = line.iter_mut().map(|word| shot.fit(word)).collect();
         (line, sizes)
@@ -524,11 +545,23 @@ fn source(
                 && (-0.2..0.6).contains(&((rule[1] - line) / part.size))
         };
         more.extend(drawn.rules.iter().filter(underline));
-        let rest = shot.rest(last, line, part.size);
         let wall = |left: f32, right: f32| walls.iter().any(|w| left < w[2] && w[0] < right);
+        let rest = shot.rest(last, line, part.size, true);
         let rest = rest.filter(|(_, right, _)| !wall(last.right, *right));
-        if let Some((left, right, true)) = rest {
-            more.push([left, line - 1.05 * part.size, right, line + 0.2 * part.size]);
+        let front = shot.rest(&words[0], part.y, part.size, false);
+        let sign = |right: f32| {
+            let mut marks = marks.iter();
+            marks.any(|m| {
+                m[0] < right && right <= m[2] + 2. && m[1] < part.y && part.y - part.size < m[3]
+            })
+        };
+        let front = front.filter(|(left, right, _)| !wall(*left, words[0].left) && !sign(*right));
+        for (rest, y) in [(rest, line), (front, part.y)] {
+            if let Some((left, right, true)) = rest {
+                // With its blurred edges.
+                let (top, bottom) = (y - 1.05 * part.size, y + 0.2 * part.size);
+                more.push([left - 1., top, right + 1., bottom]);
+            }
         }
         own.extend(more.iter().map(|&[left, top, right, bottom]| {
             let ((left, bottom), (right, top)) =
@@ -647,6 +680,32 @@ fn source(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_goes_on_behind_the_number_of_a_footnote() {
+        let word = |text: &str, left: f32, top: f32, right: f32| Word {
+            text: text.into(),
+            left,
+            top,
+            right,
+            bottom: top + 14.,
+        };
+        let mut lines = vec![
+            vec![word("(2025)", 60., 20., 110.)],
+            vec![word("Jahr", 10., 43., 40.)],
+            vec![word("pro", 140., 20., 165.)],
+            vec![word("Neu", 260., 20., 290.)],
+        ];
+        join(
+            &mut lines,
+            &[[112., 12., 132., 28.], [210., 12., 230., 28.]],
+        );
+        let texts: Vec<Vec<&str>> = lines
+            .iter()
+            .map(|line| line.iter().map(|word| word.text.as_str()).collect())
+            .collect();
+        assert_eq!(texts, [vec!["(2025)", "pro"], vec!["Jahr"], vec!["Neu"]]);
+    }
 
     #[test]
     fn the_number_of_a_footnote_is_no_part_of_a_word() {

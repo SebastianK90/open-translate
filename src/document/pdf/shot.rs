@@ -455,23 +455,35 @@ impl Shot {
                 })
                 .collect();
             if let Some([red, green, blue]) = middle(&paper) {
-                // Its underline can be a little longer.
-                for x in left.saturating_sub(2)..(right + 3).min(width) {
-                    let dark = |y: &usize| ink[y * width + x];
-                    // Not the end of a letter in the line above.
-                    let first = top.saturating_sub(1);
-                    let own = top + (bottom - top) / 4;
-                    let first = (first..own).find(|y| !dark(&first) || !dark(y));
-                    for y in first.unwrap_or(top + 1)..(bottom + 1).min(height) {
-                        let at = y * width + x;
+                // The end of a letter in the line above stays: what is connected to it there.
+                let sides = left.saturating_sub(2)..(right + 3).min(width);
+                let dark = |x: usize, y: usize| ink[y * width + x];
+                let first = top.saturating_sub(3);
+                let mut kept: Vec<bool> = sides.clone().map(|x| dark(x, first)).collect();
+                let mut wipe = Vec::new();
+                for y in first + 1..(bottom + 1).min(height) {
+                    let from = |n: usize| &kept[n.saturating_sub(1)..(n + 2).min(kept.len())];
+                    let mut next: Vec<bool> = (0..kept.len())
+                        .map(|n| y < top + 2 && dark(sides.start + n, y) && from(n).contains(&true))
+                        .collect();
+                    for n in (1..next.len()).chain((0..next.len() - 1).rev()) {
+                        let beside = next[n.saturating_sub(1)] || next[(n + 1).min(next.len() - 1)];
+                        next[n] |= y < top + 2 && dark(sides.start + n, y) && beside;
+                    }
+                    kept = next;
+                    for (x, kept) in sides.clone().zip(&kept) {
+                        // Its underline can be a little longer.
                         let line = 4 * y > top + 3 * bottom;
                         // The blurred edge, but not of a letter that touches it.
-                        let edge = x + 1 == left && !(x > 0 && ink[at - 1]);
-                        if (left..right).contains(&x) || line || edge {
-                            self.pixels[at * 4..at * 4 + 3].copy_from_slice(&[red, green, blue]);
-                            ink[at] = false;
+                        let edge = x + 1 == left && !(x > 0 && dark(x - 1, y));
+                        if !kept && ((left..right).contains(&x) || line || edge) {
+                            wipe.push(y * width + x);
                         }
                     }
+                }
+                for at in wipe {
+                    self.pixels[at * 4..at * 4 + 3].copy_from_slice(&[red, green, blue]);
+                    ink[at] = false;
                 }
             }
             areas.push(area);
@@ -581,22 +593,33 @@ impl Shot {
         (height as f32 >= 0.38 * size).then_some((word.left + start as f32, signs.count()))
     }
 
-    /// What stands behind a word but has not been read, as its left and its right side. And
-    /// whether it is raised, like the number of a footnote.
-    pub(super) fn rest(&self, word: &Word, y: f32, size: f32) -> Option<(f32, f32, bool)> {
-        let from = word.right + 2.;
+    /// What stands `behind` or in front of a word but has not been read, as its left and its
+    /// right side. And whether it can go: behind a word the raised number of a footnote, and
+    /// in front of it signs such as "„…", which are not higher than a comma.
+    pub(super) fn rest(
+        &self,
+        word: &Word,
+        y: f32,
+        size: f32,
+        behind: bool,
+    ) -> Option<(f32, f32, bool)> {
         let paper = self.paper(word)?;
         let rows = [y - 1.05 * size, y + 0.1 * size];
-        let ink = |x: usize, rows: [f32; 2]| {
-            let x = from + x as f32;
+        // From the side of the word.
+        let column = |far: usize| match behind {
+            true => word.right + 2. + far as f32,
+            false => word.left - 3. - far as f32,
+        };
+        let ink = |far: usize, rows: [f32; 2]| {
+            let x = column(far);
             let column = self.area([x, x + 1.], rows);
             column.iter().any(|color| distance(*color, paper) > 60)
         };
         let near = |share: f32| (share * size) as usize;
-        let start = (0..near(0.7)).find(|x| ink(*x, rows))?;
-        let blank = |x: &usize| !(*x..x + near(0.3).max(1)).any(|x| ink(x, rows));
+        let start = (0..near(0.7)).find(|far| ink(*far, rows))?;
+        let blank = |far: &usize| !(*far..far + near(0.3).max(1)).any(|far| ink(far, rows));
         let end = (start..start + near(3.)).find(blank)?;
-        let within = |rows: [f32; 2]| (start..end).any(|x| ink(x, rows));
+        let within = |rows: [f32; 2]| (start..end).any(|far| ink(far, rows));
         // There can be an underline below it.
         let blank = |row: usize| {
             let row = y - 0.5 * size + row as f32;
@@ -605,7 +628,14 @@ impl Shot {
         let raised = end - start <= near(1.3)
             && within([y - 1.05 * size, y - 0.8 * size])
             && (0..near(0.5)).any(blank);
-        Some((from + start as f32, from + end as f32, raised))
+        let low = !within([y - 1.05 * size, y - 0.25 * size]);
+        let (from, to) = (column(start), column(end));
+        let (left, right) = if behind {
+            (from, to)
+        } else {
+            (to + 1., from + 1.)
+        };
+        Some((left, right, if behind { raised } else { low }))
     }
 
     /// The sides of the only thing in an area if it is a small dot or square.
@@ -618,10 +648,29 @@ impl Shot {
         let (left, right) = ((0..width).find(ink)?, (0..width).rfind(ink)? + 1);
         let (width, height) = (right - left, bottom - top);
         let dark = rows.iter().flatten().filter(|dark| **dark).count();
-        let dot = width.max(height) as f32 <= 0.62 * size
+        let high = width.max(height) as f32 / size;
+        let dot = high <= 0.62 && 3 * dark >= 2 * width * height;
+        // Filled, with straight or round sides, as no letter is. So are the red and green
+        // triangles in front of a number.
+        let side = |row: &Vec<bool>| {
+            let ends = row
+                .iter()
+                .position(|d| *d)
+                .zip(row.iter().rposition(|d| *d));
+            ends.filter(|(from, to)| row[*from..=*to].iter().all(|dark| *dark))
+        };
+        let sides: Option<Vec<_>> = rows[top..bottom].iter().map(side).collect();
+        let filled = sides.is_some_and(|sides| {
+            (0..height).all(|a| {
+                (a..height).step_by(2).all(|b| {
+                    let (a, b, middle) = (sides[a], sides[b], sides[a + (b - a) / 2]);
+                    2 * middle.0 <= a.0 + b.0 + 2 && 2 * middle.1 + 2 >= a.1 + b.1
+                })
+            })
+        });
+        let dot = (dot || filled && height >= 6 && high <= 0.9)
             && width.min(height) as f32 >= 0.12 * size
-            && 2 * width.max(height) <= 3 * width.min(height)
-            && 3 * dark >= 2 * width * height;
+            && 2 * width.max(height) <= 3 * width.min(height);
         let (x, y) = (area.left.max(0.).floor(), area.top.max(0.).floor());
         let sides = [left, top, right, bottom].map(|side| side as f32);
         dot.then(|| [x + sides[0], y + sides[1], x + sides[2], y + sides[3]])
@@ -676,6 +725,40 @@ mod tests {
             height,
             pixels,
         }
+    }
+
+    #[test]
+    fn a_triangle_in_front_of_a_text_is_a_sign_and_a_letter_is_not() {
+        let word = Word {
+            text: "v".into(),
+            left: 40.,
+            top: 18.,
+            right: 56.,
+            bottom: 34.,
+        };
+        let sign = |areas: &[[usize; 4]]| drawn(areas).bullet(&word, 20.);
+        let down: Vec<_> = (0..14)
+            .map(|y| [41 + y / 2, 19 + y, 55 - y / 2, 20 + y])
+            .collect();
+        let right: Vec<_> = (0..14)
+            .map(|x| [41 + x, 19 + x / 2, 42 + x, 33 - x / 2])
+            .collect();
+        let v: Vec<_> = (0..14)
+            .flat_map(|y| {
+                let (left, right) = (41 + y / 2, 55 - y / 2);
+                [
+                    [left, 19 + y, left + 3, 20 + y],
+                    [right - 3, 19 + y, right, 20 + y],
+                ]
+            })
+            .collect();
+        assert_eq!(sign(&down), Some([41., 19., 55., 33.]));
+        assert_eq!(sign(&right), Some([41., 19., 55., 33.]));
+        assert_eq!(sign(&v), None);
+        // "T", "L" and "7".
+        assert_eq!(sign(&[[41, 19, 55, 23], [46, 19, 50, 33]]), None);
+        assert_eq!(sign(&[[41, 19, 45, 33], [41, 29, 55, 33]]), None);
+        assert_eq!(sign(&[[41, 19, 55, 23], [50, 19, 55, 33]]), None);
     }
 
     #[test]

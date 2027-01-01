@@ -173,7 +173,7 @@ pub(super) fn paragraphs(
 }
 
 /// Whether the words of a short line go on in the next one, as in a narrow table cell:
-/// "Development of the / population", "Regierungs- / form" or "Staats- und / Regierungsform".
+/// "Growth of the / Population", "Regierungs- / form" or "Staats- und / Regierungsform".
 fn goes_on(line: &str, next: &str) -> bool {
     let (line, next) = (line.trim(), next.trim());
     let cut = |word: &str| {
@@ -181,7 +181,16 @@ fn goes_on(line: &str, next: &str) -> bool {
         word.is_some_and(|word| word.ends_with(char::is_alphabetic))
     };
     let lower = |text: &str| text.starts_with(char::is_lowercase);
+    // Hardly any line ends with a word like "the", but "5 km" can be the end.
+    let mut words = line.split_whitespace().rev();
+    let small = |word: &str| word.chars().count() <= 3 && word.chars().all(char::is_lowercase);
+    let small = words.next().is_some_and(small)
+        && words
+            .next()
+            .is_some_and(|word| !word.ends_with(|c: char| c.is_ascii_digit()))
+        && next.starts_with(char::is_alphabetic);
     line.split_whitespace().rev().take(2).any(cut)
+        || small && !lower(line)
         || lower(next) && !lower(line) && !line.ends_with(['.', ',', ';', ':', '!', '?'])
 }
 
@@ -1308,8 +1317,15 @@ mod tests {
             cell(["233 Einwohner pro", "km²"]),
             ["233 Einwohner pro km²"]
         );
+        assert_eq!(
+            cell(["−0,13 % (2025) pro", "Jahr"]),
+            ["−0,13 % (2025) pro Jahr"]
+        );
         for apart in [
             ["Preis", "Menge"],
+            ["Strecke 5 km", "Dauer"],
+            ["Total (nom)", "Gesamt"],
+            ["Tor", "Haus"],
             ["apples", "bananas"],
             ["Bundespräsident", "Frank Weber"],
             ["Siehe:", "a) Bild"],
