@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.74 — 2027-01-01
 
 - PDF: pages without text are translated too, such as scanned ones and those whose letters are only drawn, as in files from "Microsoft Print to PDF". The app reads the words from a picture of the page on this computer and sets the translation in their place, with its size, color and bold headings. It also reads pale text. Several pages are read at the same time.
 - PDF: the short lines of a narrow table cell are translated as one text when the words go on in the next line, as in "Regierungs-" and "form". They were translated one by one.
